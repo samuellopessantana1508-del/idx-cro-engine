@@ -463,6 +463,7 @@ export type CrmView =
   | { name: "dispatch" }
   | { name: "flows" }
   | { name: "forms" }
+  | { name: "autopilot" }
   | { name: "mcp" };
 
 export type DialOutcome = "talked" | "meeting" | "callback" | "no_answer" | "not_interested" | "invalid";

@@ -1,0 +1,81 @@
+/* Piloto automático do WhatsApp. Prefixo .ap- */
+.ap-page { gap: 16px; }
+.ap-small { font-size: 0.82rem; margin: 0; }
+
+.ap-hero { position: relative; overflow: hidden; display: flex; align-items: center; gap: 18px; padding: 22px 24px; border-radius: 16px;
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #334155 100%); color: #f8fafc; }
+.ap-hero::after { content: ""; position: absolute; right: -80px; top: -80px; width: 260px; height: 260px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(148, 163, 184, .25), transparent 65%); pointer-events: none; }
+.ap-hero.on { background: linear-gradient(135deg, #052e2b 0%, #064e3b 55%, #0f766e 100%); }
+.ap-hero.on::after { background: radial-gradient(circle, rgba(45, 212, 191, .35), transparent 65%); animation: apGlow 4s ease-in-out infinite; }
+@keyframes apGlow { 50% { transform: scale(1.15); opacity: .7; } }
+.ap-hero-icon { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; background: rgba(255, 255, 255, .1); flex: none; }
+.ap-hero-text { flex: 1; min-width: 0; position: relative; z-index: 1; }
+.ap-hero-text h2 { margin: 0 0 4px; font-size: 1.3rem; letter-spacing: -.02em; }
+.ap-hero-text p { margin: 0; opacity: .85; font-size: .9rem; line-height: 1.5; max-width: 720px; }
+.ap-hero-switch { display: grid; justify-items: center; gap: 6px; position: relative; z-index: 1; }
+.ap-hero-switch strong { font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; }
+
+.ap-switch { position: relative; width: 40px; height: 22px; border-radius: 99px; border: 0; background: #cbd5e1; cursor: pointer; flex: none; transition: background .2s; padding: 0; }
+.ap-switch i { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s; }
+.ap-switch.on { background: #10b981; }
+.ap-switch.on i { transform: translateX(18px); }
+.ap-switch.big { width: 58px; height: 32px; }
+.ap-switch.big i { width: 24px; height: 24px; top: 4px; left: 4px; }
+.ap-switch.big.on i { transform: translateX(26px); }
+.ap-switch:disabled { opacity: .5; cursor: not-allowed; }
+
+.ap-flowline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--muted); font-size: .8rem; }
+.ap-flowline span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--paper); color: var(--ink); }
+
+.ap-stats { display: flex; align-items: flex-end; gap: 22px; flex-wrap: wrap; }
+.ap-stats div { display: grid; }
+.ap-stats strong { font-size: 1.5rem; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.ap-stats small { color: var(--muted); font-size: .74rem; }
+.ap-stats > span { font-size: .74rem; margin-left: auto; }
+
+.ap-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .ap-grid { grid-template-columns: 1fr; } }
+.ap-card { border: 1px solid var(--line); border-radius: 14px; background: var(--paper); padding: 18px; margin: 0; min-width: 0; display: grid; gap: 14px; }
+.ap-card h3 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: .95rem; }
+.ap-toggle { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+.ap-toggle span { display: grid; gap: 2px; }
+.ap-toggle strong { font-size: .86rem; font-weight: 600; }
+.ap-toggle small { color: var(--muted); font-size: .76rem; line-height: 1.4; }
+.ap-field { display: grid; gap: 6px; }
+.ap-field > span { font-size: .78rem; font-weight: 600; }
+.ap-map { display: grid; gap: 8px; }
+.ap-map-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.ap-map-row > div { display: grid; min-width: 0; }
+.ap-map-row strong { font-size: .84rem; }
+.ap-map-row small { color: var(--muted); font-size: .72rem; line-height: 1.35; }
+.ap-arrow { color: var(--muted); }
+.ap-products { display: grid; gap: 8px; }
+.ap-prod { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.ap-prod.other { border-style: dashed; }
+.ap-prod > div { display: grid; min-width: 0; }
+.ap-prod strong { font-size: .84rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-prod small { color: var(--muted); font-size: .72rem; }
+.ap-warn { margin: 0; padding: 8px 10px; border-radius: 8px; background: #fff7ed; color: #9a3412; font-size: .8rem; }
+
+.ap-rules { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
+.ap-rules p { margin: 0; font-size: .82rem; line-height: 1.5; }
+.ap-rules svg { flex: none; margin-top: 2px; }
+.ap-save { display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
+
+.ap-log ul { list-style: none; margin: 0; padding: 0; display: grid; }
+.ap-log li { display: flex; align-items: center; gap: 12px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+.ap-log li:last-child { border-bottom: 0; }
+.ap-log-main { display: grid; flex: 1; min-width: 0; }
+.ap-log-main strong { font-size: .85rem; }
+.ap-log-main span { font-size: .78rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-log time { font-size: .74rem; color: var(--muted); white-space: nowrap; }
+.ap-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #94a3b8; }
+.ap-dot.deal_created { background: #10b981; }
+.ap-dot.deal_moved { background: #3b82f6; }
+.ap-dot.flow_started { background: #8b5cf6; }
+.ap-dot.product_set { background: #f59e0b; }
+
+:root[data-theme="dark"] .ap-rules { background: rgba(22, 163, 74, .12); color: #86efac; border-color: rgba(22, 163, 74, .3); }
+:root[data-theme="dark"] .ap-warn { background: rgba(234, 88, 12, .12); color: #fdba74; }
+@media (prefers-reduced-motion: reduce) { .ap-hero.on::after { animation: none; } }

@@ -30,7 +30,7 @@ type Run = {
   crm_contact_id: string | null; is_test: boolean; state: RunState; status: string; wait_kind: string | null; started_by: string | null;
 };
 type QueueItem = {
-  id: number; tenant_id: string; kind: "message" | "tag" | "stage" | "manual" | "webhook"; phone: string | null; instance_id: string | null;
+  id: number; tenant_id: string; kind: "message" | "tag" | "stage" | "manual" | "webhook" | "autopilot"; phone: string | null; instance_id: string | null;
   conversation_id: string | null; message_id: string | null; flow_id: string | null; payload: Record<string, any>; attempts: number;
 };
 
@@ -509,6 +509,23 @@ async function handleOther(item: QueueItem): Promise<string> {
     const { data: cid } = await svc.rpc("wa_flow_contact", { p_tenant_id: flow.tenant_id, p_phone: phone, p_name: name });
     const id = await startRun(flow, phone, { conversationId: conv?.id ?? null, instanceId: inst, triggerKind: "webhook", trigger: p, crmContactId: (cid as string) ?? null });
     return id ? "iniciou" : "não iniciou (já está na automação ou dentro do intervalo)";
+  }
+  if (item.kind === "autopilot") {
+    // piloto automático: a IA viu interesse num produto e manda o contato para a automação dele
+    const flow = await getFlow(item.flow_id!);
+    if (!flow || flow.status !== "active") return "automação não está ativa";
+    const inst = (await gatewayInstance(flow.tenant_id)) ?? flow.instance_id;
+    const conv = await conversationFor(flow.tenant_id, phone, inst);
+    if (botBlocked(conv)) return "atendente";
+    const { count: busy } = await svc.from("wa_flow_runs").select("id", { count: "exact", head: true }).eq("tenant_id", flow.tenant_id)
+      .eq("phone", phone).eq("is_test", false).in("status", ["waiting", "running"]);
+    if ((busy ?? 0) > 0) return "já está em uma automação";
+    const p = item.payload ?? {};
+    const id = await startRun(flow, phone, {
+      conversationId: conv?.id ?? item.conversation_id ?? null, instanceId: inst, triggerKind: "autopilot", trigger: p,
+      crmContactId: (p.contact_id as string) ?? null,
+    });
+    return id ? "iniciou" : "não iniciou (já passou por esta automação ou está no intervalo)";
   }
   const kind = item.kind; // tag | stage
   const flows = await activeFlows(item.tenant_id, [kind]);

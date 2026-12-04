@@ -126,9 +126,12 @@ REGRAS ABSOLUTAS DE PREENCHIMENTO DO JSON:
 
 Retorne EXCLUSIVAMENTE um JSON válido, sem markdown, sem explicações adicionais.`;
 
+type CatalogItem = { id: string; name: string; category: string | null; price: number | null };
+
 function buildUserPrompt(
   messages: Array<{ direction: string; body: string | null; timestamp: string; id: string; content_type: string }>,
   previousInsight: Record<string, unknown> | null,
+  catalog: CatalogItem[] = [],
 ): string {
   const msgLines = messages.map((m) => {
     const who = m.direction === "inbound" ? "CLIENTE" : "EMPRESA";
@@ -141,7 +144,13 @@ function buildUserPrompt(
     ? `\nANÁLISE ANTERIOR (atualize com as novas mensagens, não descarte dados anteriores confirmados):\n${JSON.stringify(previousInsight, null, 2)}\n`
     : "";
 
-  return `${previousContext}
+  // Piloto automático ligado: a IA escolhe o produto do catálogo da empresa
+  const catalogBlock = catalog.length
+    ? `\nCATÁLOGO DA EMPRESA (escolha em commercial.matched_offer o item que o cliente quer, pelo id; se não der para saber, id null):\n${
+      catalog.map((o) => `- id:${o.id} | ${o.name}${o.category ? ` (${o.category})` : ""}${o.price ? ` | R$ ${o.price}` : ""}`).join("\n")}\n`
+    : "";
+
+  return `${previousContext}${catalogBlock}
 MENSAGENS PARA ANALISAR:
 ${msgLines}
 
@@ -158,7 +167,8 @@ Retorne um JSON com esta estrutura exata (use null quando não houver dado real,
     "objections": [],
     "preferences": {},
     "budget_mentioned": null,
-    "urgency": null
+    "urgency": null${catalog.length ? `,
+    "matched_offer": {"id": null, "confidence": 0.0}` : ""}
   },
   "sale_signals": [],
   "summary": null,
@@ -175,7 +185,17 @@ REGRAS PARA PREENCHER:
 - objections: liste SOMENTE reclamações ou resistências que o cliente realmente expressou. Se não houve, mantenha []
 - sale_signals.evidence: copie um TRECHO REAL de uma mensagem acima como prova
 - summary: escreva um resumo do que REALMENTE aconteceu na conversa
-- NÃO invente dados. NÃO copie os exemplos. Use SOMENTE o que está nas mensagens`;
+- NÃO invente dados. NÃO copie os exemplos. Use SOMENTE o que está nas mensagens${catalog.length ? `
+- matched_offer.id: SOMENTE um id que esteja no CATÁLOGO acima e que corresponda ao que o cliente pediu; confidence alta só se o cliente citou claramente aquele produto/serviço` : ""}`;
+}
+
+/** Piloto automático: configuração da empresa e catálogo (só quando ligado). */
+async function autopilotCatalog(tenantId: string): Promise<{ on: boolean; catalog: CatalogItem[] }> {
+  const { data: cfg } = await supa.from("crm_autopilot_settings").select("enabled").eq("tenant_id", tenantId).maybeSingle();
+  if (!cfg?.enabled) return { on: false, catalog: [] };
+  const { data } = await supa.from("offers").select("id, name, category, price").eq("tenant_id", tenantId).eq("status", "active")
+    .order("sort_order").order("name").limit(80);
+  return { on: true, catalog: (data ?? []) as CatalogItem[] };
 }
 
 async function callAI(systemPrompt: string, userPrompt: string): Promise<{ text: string; model: string }> {
@@ -711,7 +731,8 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
     if (existingInsight) previousInsight = existingInsight;
 
-    const prompt = buildUserPrompt(textMessages, previousInsight);
+    const autopilot = await autopilotCatalog(tenantId);
+    const prompt = buildUserPrompt(textMessages, previousInsight, autopilot.catalog);
 
     let aiResult: { text: string; model: string };
     try {
@@ -731,6 +752,14 @@ Deno.serve(async (req: Request) => {
     const lastMsgId = allMessages[allMessages.length - 1].id;
     const signalsCreated = await upsertInsight(tenantId, conversationId, analysis, lastMsgId, unanalyzedIds.length, aiResult.model);
     await updateCRM(tenantId, conversationId, analysis);
+
+    // Piloto automático: cria/move a negociação e coloca na automação do produto
+    let autopilotResult: unknown = null;
+    if (autopilot.on) {
+      const { data: ap, error: apErr } = await supa.rpc("crm_autopilot_apply", { p_conversation_id: conversationId, p_analysis: analysis });
+      if (apErr) console.error("piloto automático", apErr.message);
+      autopilotResult = ap ?? (apErr ? { error: apErr.message } : null);
+    }
 
     if (unanalyzedIds.length > 0) {
       const batchSize = 100;
@@ -752,6 +781,7 @@ Deno.serve(async (req: Request) => {
       purchase_probability: analysis.purchase_probability,
       sale_signals_count: Array.isArray(analysis.sale_signals) ? analysis.sale_signals.length : 0,
       sale_signals_created: signalsCreated,
+      autopilot: autopilotResult,
     });
   }
 
