@@ -24,9 +24,9 @@ const WEEK = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quint
 type Stage = { id: string; name: string; kind: string; position: number; pipeline_id: string };
 
 async function callAI(system: string, user: string): Promise<string> {
-  const apiKey = Deno.env.get("AI_API_KEY") ?? "";
   const provider = (Deno.env.get("AI_PROVIDER") ?? "anthropic").toLowerCase();
-  const model = Deno.env.get("AI_MODEL") ?? (provider === "openai" ? "gpt-4o-mini" : provider === "ollama" ? "qwen2.5:7b" : "claude-sonnet-4-20250514");
+  const apiKey = (provider === "gemini" ? Deno.env.get("GEMINI_API_KEY") : null) || Deno.env.get("AI_API_KEY") || "";
+  const model = Deno.env.get("AI_MODEL") ?? (provider === "openai" ? "gpt-4o-mini" : provider === "gemini" ? "gemini-flash-latest" : provider === "ollama" ? "qwen2.5:7b" : "claude-sonnet-4-20250514");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
   try {
@@ -44,11 +44,11 @@ async function callAI(system: string, user: string): Promise<string> {
       return (await res.json()).message?.content ?? "";
     }
     if (!apiKey) throw new Error("IA não configurada");
-    if (provider === "openai") {
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    if (provider === "openai" || provider === "gemini") {
+      const res = await fetch(provider === "gemini" ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" : "https://api.openai.com/v1/chat/completions", {
         method: "POST", signal: controller.signal,
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ model, temperature: 0, max_tokens: 900, response_format: { type: "json_object" },
+        body: JSON.stringify({ model, temperature: 0, max_tokens: provider === "gemini" ? 4000 : 900, response_format: { type: "json_object" },
           messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
       });
       if (!res.ok) throw new Error(`IA ${res.status}`);

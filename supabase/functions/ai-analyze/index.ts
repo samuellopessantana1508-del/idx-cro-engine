@@ -222,10 +222,11 @@ async function autopilotCatalog(tenantId: string): Promise<{ on: boolean; catalo
 }
 
 async function callAI(systemPrompt: string, userPrompt: string, modelOverride?: string): Promise<{ text: string; model: string }> {
-  const apiKey = Deno.env.get("AI_API_KEY") ?? "";
   const provider = (Deno.env.get("AI_PROVIDER") ?? "anthropic").toLowerCase();
+  const apiKey = (provider === "gemini" ? Deno.env.get("GEMINI_API_KEY") : null) || Deno.env.get("AI_API_KEY") || "";
   const model = modelOverride || Deno.env.get("AI_MODEL") || (
     provider === "openai" ? "gpt-4o-mini" :
+    provider === "gemini" ? "gemini-flash-latest" :
     provider === "ollama" ? "qwen2.5:7b" :
     "claude-sonnet-4-20250514"
   );
@@ -268,14 +269,16 @@ async function callAI(systemPrompt: string, userPrompt: string, modelOverride?: 
       return { text: data.message?.content ?? "", model };
     }
 
-    if (provider === "openai") {
+    if (provider === "openai" || provider === "gemini") {
       if (!apiKey) throw new Error("AI_API_KEY not configured");
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      // o Gemini (Google, com plano gratuito) aceita o mesmo formato da OpenAI
+      const url = provider === "gemini" ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" : "https://api.openai.com/v1/chat/completions";
+      const init: RequestInit = {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
           model,
-          max_tokens: 2048,
+          max_tokens: provider === "gemini" ? 8192 : 2048,
           temperature: 0.1,
           messages: [
             { role: "system", content: systemPrompt },
@@ -284,10 +287,16 @@ async function callAI(systemPrompt: string, userPrompt: string, modelOverride?: 
           response_format: { type: "json_object" },
         }),
         signal: controller.signal,
-      });
+      };
+      let res = await fetch(url, init);
+      // plano gratuito do Gemini tem limite por minuto: espera e tenta de novo uma vez
+      if (res.status === 429 && provider === "gemini") {
+        await new Promise((r) => setTimeout(r, 20_000));
+        res = await fetch(url, init);
+      }
       if (!res.ok) {
         const err = await res.text().catch(() => "");
-        throw new Error(`OpenAI error ${res.status}: ${err}`);
+        throw new Error(`${provider === "gemini" ? "Gemini" : "OpenAI"} error ${res.status}: ${err.slice(0, 300)}`);
       }
       const data = await res.json();
       return { text: data.choices?.[0]?.message?.content ?? "", model };

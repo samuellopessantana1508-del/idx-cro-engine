@@ -1,11 +1,11 @@
 // Resposta em texto livre da IA (mesmo provedor configurado para o resto do CRO).
-// AI_PROVIDER = anthropic (padrão) | openai | ollama ; AI_API_KEY ; AI_MODEL ; AI_OLLAMA_URL
+// AI_PROVIDER = anthropic (padrão) | openai | gemini | ollama ; AI_API_KEY (ou GEMINI_API_KEY) ; AI_MODEL ; AI_OLLAMA_URL
 export type ChatTurn = { role: "user" | "assistant"; content: string };
 
 export async function chatReply(system: string, turns: ChatTurn[], opts: { maxTokens?: number; timeoutMs?: number } = {}): Promise<string> {
-  const apiKey = Deno.env.get("AI_API_KEY") ?? "";
   const provider = (Deno.env.get("AI_PROVIDER") ?? "anthropic").toLowerCase();
-  const model = Deno.env.get("AI_MODEL") ?? (provider === "openai" ? "gpt-4o-mini" : provider === "ollama" ? "qwen2.5:7b" : "claude-sonnet-4-20250514");
+  const apiKey = (provider === "gemini" ? Deno.env.get("GEMINI_API_KEY") : null) || Deno.env.get("AI_API_KEY") || "";
+  const model = Deno.env.get("AI_MODEL") ?? (provider === "openai" ? "gpt-4o-mini" : provider === "gemini" ? "gemini-flash-latest" : provider === "ollama" ? "qwen2.5:7b" : "claude-sonnet-4-20250514");
   const maxTokens = opts.maxTokens ?? 500;
   // as APIs exigem alternância começando pelo usuário
   const msgs: ChatTurn[] = [];
@@ -34,11 +34,12 @@ export async function chatReply(system: string, turns: ChatTurn[], opts: { maxTo
       return String((await res.json()).message?.content ?? "").trim();
     }
     if (!apiKey) throw new Error("IA não configurada (peça ao administrador para configurar a chave de IA)");
-    if (provider === "openai") {
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    if (provider === "openai" || provider === "gemini") {
+      // o Gemini (Google) aceita o mesmo formato da OpenAI
+      const res = await fetch(provider === "gemini" ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" : "https://api.openai.com/v1/chat/completions", {
         method: "POST", signal: controller.signal,
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ model, temperature: 0.4, max_tokens: maxTokens, messages: [{ role: "system", content: system }, ...msgs] }),
+        body: JSON.stringify({ model, temperature: 0.4, max_tokens: provider === "gemini" ? Math.max(maxTokens, 2000) : maxTokens, messages: [{ role: "system", content: system }, ...msgs] }),
       });
       if (!res.ok) throw new Error(`IA ${res.status}`);
       return String((await res.json()).choices?.[0]?.message?.content ?? "").trim();
