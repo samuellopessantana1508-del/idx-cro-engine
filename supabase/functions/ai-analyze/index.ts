@@ -105,6 +105,28 @@ TAXONOMIA DE SINAIS COMERCIAIS (use exatamente estes tipos):
    Exemplos: "Vou pensar melhor", "Agora não posso", "Não tenho interesse mais", "Desisto", silêncio após interesse demonstrado
    confidence típica: 0.5-0.8
 
+QUEM É O CONTATO (campo contact_type):
+- "cliente": pessoa interessada em comprar/contratar o que a empresa vende
+- "equipe_ou_fornecedor": funcionário, sócio, vendedor, parceiro, fornecedor ou prestador falando COM a empresa sobre trabalho
+  (ex.: manda propostas/contratos da própria empresa para outros, lista de materiais, escala, "o cliente fulano pediu...", repassa pedidos de terceiros)
+- "pessoal": conversa pessoal ou familiar, sem relação com compra
+- "indefinido": não dá para saber
+Se NÃO for "cliente", NÃO gere sale_signals (retorne []) e use purchase_probability 0.
+
+MENSAGENS DE TESTE, BRINCADEIRA OU ELOGIO NÃO SÃO SINAIS:
+- "teste", "testando", "só testando", "kkk", figurinhas, áudios sem texto: ignore
+- Elogio ou aprovação de material ("aprovadíssimo", "amei", "top", "perfeito", "gostei da proposta") é no máximo "interest", NUNCA declared_purchase
+- "Quero receber", "manda a apresentação", "me envia o cardápio" é "interest"
+
+QUANDO É COMPRA (declared_purchase / confirmed_sale):
+- Só conta se o CLIENTE (linhas CLIENTE) disser que pagou, fechou, contratou ou comprou O PRODUTO/SERVIÇO DESTA EMPRESA
+  (ex.: "fechado, pode reservar a data", "fiz o pix do sinal", "pode mandar o contrato que eu assino", "segue o comprovante")
+- Arquivo do cliente com nome de comprovante ("Comprovante...", "pix...", "recibo...") junto com contexto de pagamento: declared_purchase com confidence 0.8
+- Contrato ou proposta enviados pela empresa, ou o cliente só pedir proposta/orçamento: NÃO é compra (é interest ou negotiation)
+- Pergunta de preço ou condição ("por 800 reais?", "dá pra parcelar?") é negotiation, não compra
+- Se a compra é de outra loja/assunto, não conta
+- Pode faltar a parte da empresa na conversa (só aparecem mensagens do cliente). Não suponha que algo foi fechado sem o cliente dizer.
+
 REGRAS CRÍTICAS DE CLASSIFICAÇÃO:
 - Uma declaração verbal de compra ("comprei", "paguei", "fechei") é SEMPRE "declared_purchase", NUNCA "confirmed_sale"
 - "confirmed_sale" EXIGE evidência de pagamento verificável ou confirmação da empresa
@@ -170,6 +192,7 @@ Retorne um JSON com esta estrutura exata (use null quando não houver dado real,
     "urgency": null${catalog.length ? `,
     "matched_offer": {"id": null, "confidence": 0.0}` : ""}
   },
+  "contact_type": "indefinido",
   "sale_signals": [],
   "summary": null,
   "intent": null,
@@ -198,10 +221,10 @@ async function autopilotCatalog(tenantId: string): Promise<{ on: boolean; catalo
   return { on: true, catalog: (data ?? []) as CatalogItem[] };
 }
 
-async function callAI(systemPrompt: string, userPrompt: string): Promise<{ text: string; model: string }> {
+async function callAI(systemPrompt: string, userPrompt: string, modelOverride?: string): Promise<{ text: string; model: string }> {
   const apiKey = Deno.env.get("AI_API_KEY") ?? "";
   const provider = (Deno.env.get("AI_PROVIDER") ?? "anthropic").toLowerCase();
-  const model = Deno.env.get("AI_MODEL") ?? (
+  const model = modelOverride || Deno.env.get("AI_MODEL") || (
     provider === "openai" ? "gpt-4o-mini" :
     provider === "ollama" ? "qwen2.5:7b" :
     "claude-sonnet-4-20250514"
@@ -569,7 +592,8 @@ async function upsertInsight(
   }).eq("id", conversationId);
 
   let signalsCreated = 0;
-  if (saleSignals && saleSignals.length > 0) {
+  const notClient = ["equipe_ou_fornecedor", "pessoal"].includes(String(analysis.contact_type ?? ""));
+  if (saleSignals && saleSignals.length > 0 && !notClient) {
     const { data: conv } = await supa
       .from("whatsapp_conversations")
       .select("tracking_session_id")
@@ -663,6 +687,25 @@ Deno.serve(async (req: Request) => {
   const tenantId = String(body.tenant_id ?? (auth.isWebhook ? auth.tenantId : "") ?? "");
   const conversationId = String(body.conversation_id ?? "");
 
+  // Avaliação da IA (testes): lê mensagens enviadas no corpo e devolve a leitura, sem gravar nada
+  if (action === "eval_messages") {
+    const allowed = auth.isWebhook ? !!auth.internal
+      : !!tenantId && await canOperateTenantOrPlatform(supa, tenantId, auth.userId, auth.userEmail);
+    if (!allowed) return json({ error: "forbidden" }, 403);
+    const msgs = (Array.isArray(body.messages) ? body.messages : []).slice(0, 80).map((m: Record<string, unknown>, i: number) => ({
+      id: `teste${String(i).padStart(4, "0")}`, direction: m.from === "empresa" ? "outbound" : "inbound",
+      body: String(m.text ?? ""), content_type: String(m.type ?? "text"),
+      timestamp: new Date(Date.now() - (80 - i) * 60_000).toISOString(),
+    }));
+    const catalog = (Array.isArray(body.catalog) ? body.catalog : []) as CatalogItem[];
+    try {
+      const ai = await callAI(SYSTEM_PROMPT, buildUserPrompt(msgs, null, catalog), typeof body.model === "string" ? body.model : undefined);
+      return json({ ok: true, model: ai.model, analysis: parseAIResponse(ai.text) });
+    } catch (e) {
+      return json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 502);
+    }
+  }
+
   if (!tenantId) return json({ error: "missing_tenant_id" }, 400);
   if (!conversationId) return json({ error: "missing_conversation_id" }, 400);
 
@@ -755,7 +798,8 @@ Deno.serve(async (req: Request) => {
 
     // Piloto automático: cria/move a negociação e coloca na automação do produto
     let autopilotResult: unknown = null;
-    if (autopilot.on) {
+    // equipe, fornecedor ou conversa pessoal não viram negociação
+    if (autopilot.on && !["equipe_ou_fornecedor", "pessoal"].includes(String(analysis.contact_type ?? ""))) {
       const { data: ap, error: apErr } = await supa.rpc("crm_autopilot_apply", { p_conversation_id: conversationId, p_analysis: analysis });
       if (apErr) console.error("piloto automático", apErr.message);
       autopilotResult = ap ?? (apErr ? { error: apErr.message } : null);
