@@ -127,6 +127,19 @@ QUANDO É COMPRA (declared_purchase / confirmed_sale):
 - Se a compra é de outra loja/assunto, não conta
 - Pode faltar a parte da empresa na conversa (só aparecem mensagens do cliente). Não suponha que algo foi fechado sem o cliente dizer.
 
+NOME DO CONTATO:
+- Use SOMENTE o nome com que a pessoa se apresenta ("sou a Carla", "aqui é o João") ou como a empresa a chama na conversa
+- NUNCA use nomes que aparecem em arquivos, contratos, propostas, listas ou mensagens encaminhadas (ex.: "Contrato Douratto Lorena Souza.pdf" NÃO quer dizer que o contato se chama Lorena)
+- Na dúvida, name.value = null
+
+INTERESSE (purchase_probability, de 0 a 1), olhando principalmente as mensagens MAIS RECENTES:
+- 0: sem relação com compra, equipe/fornecedor, pessoal, teste
+- 0.2 a 0.4: curiosidade, pediu informação
+- 0.5 a 0.7: pediu proposta/orçamento, perguntou condição, quer negociar
+- 0.75 a 0.9: quer fechar, pediu contrato, combinou data/pagamento
+- 0.95: disse que pagou ou fechou
+- Se a última mensagem do cliente mostra interesse claro (ex.: "quero negociar a proposta"), o interesse NÃO pode ser 0 e intent deve ser preenchida
+
 REGRAS CRÍTICAS DE CLASSIFICAÇÃO:
 - Uma declaração verbal de compra ("comprei", "paguei", "fechei") é SEMPRE "declared_purchase", NUNCA "confirmed_sale"
 - "confirmed_sale" EXIGE evidência de pagamento verificável ou confirmação da empresa
@@ -163,7 +176,7 @@ function buildUserPrompt(
   }).join("\n");
 
   const previousContext = previousInsight
-    ? `\nANÁLISE ANTERIOR (atualize com as novas mensagens, não descarte dados anteriores confirmados):\n${JSON.stringify(previousInsight, null, 2)}\n`
+    ? `\nANÁLISE ANTERIOR (só como referência; PODE ESTAR ERRADA. Refaça tudo com base nas mensagens abaixo; o que as mensagens mais recentes mostram vale mais):\n${JSON.stringify(previousInsight, null, 2)}\n`
     : "";
 
   // Piloto automático ligado: a IA escolhe o produto do catálogo da empresa
@@ -207,7 +220,8 @@ REGRAS PARA PREENCHER:
 - products_of_interest: liste SOMENTE produtos que o cliente realmente perguntou nas mensagens. Se nenhum produto foi mencionado, mantenha []
 - objections: liste SOMENTE reclamações ou resistências que o cliente realmente expressou. Se não houve, mantenha []
 - sale_signals.evidence: copie um TRECHO REAL de uma mensagem acima como prova
-- summary: escreva um resumo do que REALMENTE aconteceu na conversa
+- summary: escreva um resumo do que REALMENTE aconteceu na conversa, em português, começando pelo que o cliente quer AGORA
+- intent: frase curta em português sobre o que o cliente quer agora (ex.: "Quer negociar a proposta enviada"); null só se não houver nada comercial
 - NÃO invente dados. NÃO copie os exemplos. Use SOMENTE o que está nas mensagens${catalog.length ? `
 - matched_offer.id: SOMENTE um id que esteja no CATÁLOGO acima e que corresponda ao que o cliente pediu; confidence alta só se o cliente citou claramente aquele produto/serviço` : ""}`;
 }
@@ -758,21 +772,25 @@ Deno.serve(async (req: Request) => {
       .eq("ai_analyzed", false);
 
     const newCount = newMsgCount ?? 0;
-    if (elapsed < MIN_INTERVAL_MS && newCount < MIN_NEW_MESSAGES) {
+    // "Analisar agora" na tela: lê de novo mesmo sem mensagem nova (no máximo 1 vez a cada 20 s)
+    const force = body.force === true && !auth.isWebhook && elapsed > 20_000;
+    if (!force && elapsed < MIN_INTERVAL_MS && newCount < MIN_NEW_MESSAGES) {
       return json({ ok: true, skipped: "cooldown", new_messages: newCount, next_eligible_ms: MIN_INTERVAL_MS - elapsed });
     }
 
-    if (newCount === 0) {
+    if (!force && newCount === 0) {
       return json({ ok: true, skipped: "no_new_messages" });
     }
 
-    const { data: allMessages } = await supa
+    // as MAIS RECENTES (antes pegava as 80 mais antigas e a IA nunca via as mensagens novas)
+    const { data: recentDesc } = await supa
       .from("whatsapp_messages")
       .select("id, direction, body, timestamp, content_type, ai_analyzed")
       .eq("conversation_id", conversationId)
       .in("content_type", ["text", "image", "document", "location", "contact"])
-      .order("timestamp", { ascending: true })
+      .order("timestamp", { ascending: false })
       .limit(MAX_CONTEXT_MESSAGES);
+    const allMessages = (recentDesc ?? []).slice().reverse();
 
     if (!allMessages || allMessages.length === 0) {
       return json({ ok: true, skipped: "no_text_messages" });
@@ -859,21 +877,25 @@ Deno.serve(async (req: Request) => {
       .eq("ai_analyzed", false);
 
     const newCount = newMsgCount ?? 0;
-    if (elapsed < MIN_INTERVAL_MS && newCount < MIN_NEW_MESSAGES) {
+    // "Analisar agora" na tela: lê de novo mesmo sem mensagem nova (no máximo 1 vez a cada 20 s)
+    const force = body.force === true && !auth.isWebhook && elapsed > 20_000;
+    if (!force && elapsed < MIN_INTERVAL_MS && newCount < MIN_NEW_MESSAGES) {
       return json({ ok: true, skipped: "cooldown", new_messages: newCount, next_eligible_ms: MIN_INTERVAL_MS - elapsed });
     }
 
-    if (newCount === 0) {
+    if (!force && newCount === 0) {
       return json({ ok: true, skipped: "no_new_messages" });
     }
 
-    const { data: allMessages } = await supa
+    // as MAIS RECENTES (antes pegava as 80 mais antigas e a IA nunca via as mensagens novas)
+    const { data: recentDesc } = await supa
       .from("whatsapp_messages")
       .select("id, direction, body, timestamp, content_type, ai_analyzed")
       .eq("conversation_id", conversationId)
       .in("content_type", ["text", "image", "document", "location", "contact"])
-      .order("timestamp", { ascending: true })
+      .order("timestamp", { ascending: false })
       .limit(MAX_CONTEXT_MESSAGES);
+    const allMessages = (recentDesc ?? []).slice().reverse();
 
     if (!allMessages || allMessages.length === 0) {
       return json({ ok: true, skipped: "no_text_messages" });

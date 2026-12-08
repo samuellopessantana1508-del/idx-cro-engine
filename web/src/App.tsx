@@ -590,6 +590,8 @@ export function App() {
   const [waInsight, setWaInsight] = useState<ConversationInsight | null>(null);
   const [waSaleSignals, setWaSaleSignals] = useState<SaleSignal[]>([]);
   const [waInsightOpen, setWaInsightOpen] = useState(false);
+  const [waAnalyzing, setWaAnalyzing] = useState(false);
+  const [waRefreshing, setWaRefreshing] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const waSelectedConvIdRef = useRef("");
   const waConvLoadingRef = useRef(false);
@@ -2271,6 +2273,32 @@ export function App() {
     loadWaInsights(convId);
   }
 
+  /** Pede para a IA ler a conversa agora (sem esperar a próxima mensagem). */
+  async function analyzeWaNow(conversationId: string) {
+    if (!supabase || !tenant) return;
+    setWaAnalyzing(true);
+    try {
+      const { data: sess } = await supabase.auth.getSession();
+      const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/ai-analyze`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: import.meta.env.VITE_SUPABASE_ANON_KEY, Authorization: `Bearer ${sess.session?.access_token ?? ""}` },
+        body: JSON.stringify({ action: "analyze_conversation", tenant_id: tenant.id, conversation_id: conversationId, force: true }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || out.error) throw new Error(out.error ?? `erro ${res.status}`);
+      await loadWaInsights(conversationId);
+    } catch (e) {
+      console.error("análise IA", e);
+    } finally {
+      setWaAnalyzing(false);
+    }
+  }
+
+  async function refreshWhatsappNow() {
+    setWaRefreshing(true);
+    try { await resyncWhatsapp(); } finally { setWaRefreshing(false); }
+  }
+
   async function loadWaInsights(conversationId: string) {
     if (!supabase) return;
     const { data: insight } = await supabase
@@ -2658,7 +2686,8 @@ export function App() {
   useEffect(() => {
     if (!supabase || !tenant) return;
     const onWhatsapp = active === "whatsapp";
-    const interval = waSyncState === "live" ? (onWhatsapp ? 60000 : 0) : (onWhatsapp ? 15000 : 60000);
+    // na aba WhatsApp confere a cada 10 s mesmo com tempo real (ele às vezes perde eventos)
+    const interval = onWhatsapp ? 10000 : waSyncState === "live" ? 0 : 60000;
     if (!interval) return;
     const id = window.setInterval(() => {
       if (document.visibilityState === "visible") void resyncWhatsapp();
@@ -3847,6 +3876,9 @@ export function App() {
                       <span className="wa-sync-dot" />
                       {waSyncState === "live" ? "Ao vivo" : waSyncState === "polling" ? "Atualizando a cada 15 s" : waSyncState === "reconnecting" ? "Reconectando…" : "Conectando…"}
                       {waUnreadTotal > 0 && <span className="wa-sync-unread">{waUnreadTotal} não lida{waUnreadTotal > 1 ? "s" : ""}</span>}
+                      <button type="button" className="wa-sync-refresh" onClick={refreshWhatsappNow} disabled={waRefreshing} title="Buscar mensagens novas agora">
+                        <RefreshCw size={13} className={waRefreshing ? "spin" : ""} /> Atualizar
+                      </button>
                     </div>
                     <div className="wa-inbox-filters" role="tablist">
                       {([["open", "Abertas"], ["mine", "Minhas"], ["none", "Sem responsável"], ["closed", "Concluídas"]] as const).map(([k, l]) => (
@@ -3950,20 +3982,44 @@ export function App() {
                         <button className="wa-ai-panel-toggle" onClick={() => setWaInsightOpen(!waInsightOpen)}>
                           <Brain size={16} />
                           <span>Análise IA</span>
-                          {waInsight.sentiment && (
+                          {(() => {
+                            const pct = Math.round((waInsight.purchase_probability ?? 0) * 100);
+                            const lvl = pct >= 75 ? "hot" : pct >= 45 ? "warm" : pct > 0 ? "cold" : "none";
+                            return (
+                              <span className={`wa-ai-interest-chip ${lvl}`} title="Chance de compra segundo a IA">
+                                <TrendingUp size={12} /> Interesse {pct}%{lvl === "hot" ? " · quente" : lvl === "warm" ? " · morno" : lvl === "cold" ? " · frio" : ""}
+                              </span>
+                            );
+                          })()}
+                          {(() => {
+                            const order = ["interest", "high_intent", "negotiation", "declared_purchase", "confirmed_sale"];
+                            const labels: Record<string, string> = { interest: "Interessado", high_intent: "Quer fechar", negotiation: "Negociando", declared_purchase: "Disse que comprou", confirmed_sale: "Comprou" };
+                            const top = waSaleSignals.filter((x) => x.status !== "rejected").map((x) => x.signal_type).sort((a, b) => order.indexOf(b) - order.indexOf(a))[0];
+                            return top && labels[top] ? <span className={`wa-ai-stage-chip ${top}`}>{labels[top]}</span> : null;
+                          })()}
+                          {waInsight.sentiment && waInsight.sentiment !== "neutral" && (
                             <span className={`wa-ai-sentiment-chip ${waInsight.sentiment}`}>
-                              {waInsight.sentiment === "positive" ? "Positivo" : waInsight.sentiment === "negative" ? "Negativo" : "Neutro"}
-                            </span>
-                          )}
-                          {(waInsight.purchase_probability ?? 0) > 0.3 && (
-                            <span className="wa-ai-prob-chip">
-                              <TrendingUp size={12} /> {Math.round((waInsight.purchase_probability ?? 0) * 100)}%
+                              {waInsight.sentiment === "positive" ? "Positivo" : "Negativo"}
                             </span>
                           )}
                           {waInsightOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                         </button>
                         {waInsightOpen && (
                           <div className="wa-ai-panel-body">
+                            {(() => {
+                              const lastIn = [...waMessages].reverse().find((m) => m.direction === "inbound" && (m.body ?? "").trim());
+                              const stale = lastIn && waInsight.updated_at && new Date(lastIn.timestamp).getTime() > new Date(waInsight.updated_at).getTime();
+                              return (
+                                <div className="wa-ai-section wa-ai-last">
+                                  <div className="wa-ai-section-title">Última mensagem do cliente</div>
+                                  {lastIn ? <div className="wa-ai-section-text">“{lastIn.body}” <small>{timeAgo(lastIn.timestamp)}</small></div> : <div className="wa-ai-section-text empty-hint">Nenhuma mensagem de texto</div>}
+                                  {stale && <div className="wa-ai-stale">A IA ainda não leu esta mensagem.</div>}
+                                  <button type="button" className="wa-ai-reanalyze" disabled={waAnalyzing} onClick={() => waSelectedConvId && analyzeWaNow(waSelectedConvId)}>
+                                    <RefreshCw size={12} className={waAnalyzing ? "spin" : ""} /> {waAnalyzing ? "Lendo a conversa…" : "Analisar agora"}
+                                  </button>
+                                </div>
+                              );
+                            })()}
                             {cleanAiText(waInsight.summary) && (
                               <div className="wa-ai-section">
                                 <div className="wa-ai-section-title">Resumo</div>
@@ -3973,7 +4029,7 @@ export function App() {
                             {cleanAiText(waInsight.intent) && (
                               <div className="wa-ai-section">
                                 <div className="wa-ai-section-title">Intenção</div>
-                                <div className="wa-ai-section-text">{cleanAiText(waInsight.intent)}</div>
+                                <div className="wa-ai-section-text">{({ interest: "Interesse", high_intent: "Quer fechar", negotiation: "Negociando", declared_purchase: "Disse que comprou", confirmed_sale: "Comprou", abandonment: "Desistiu" } as Record<string, string>)[cleanAiText(waInsight.intent) ?? ""] ?? cleanAiText(waInsight.intent)}</div>
                               </div>
                             )}
                             {(waInsight.purchase_probability ?? 0) > 0 && (
