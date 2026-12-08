@@ -41,6 +41,17 @@ export async function chatReply(system: string, turns: ChatTurn[], opts: { maxTo
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({ model, temperature: 0.4, max_tokens: provider === "gemini" ? Math.max(maxTokens, 2000) : maxTokens, messages: [{ role: "system", content: system }, ...msgs] }),
       });
+      if (provider === "gemini" && (res.status === 429 || res.status === 503)) {
+        // Gemini gratuito lotado: tenta o modelo reserva
+        const fallback = Deno.env.get("AI_FALLBACK_MODEL") || "gemini-flash-lite-latest";
+        const res2 = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+          method: "POST", signal: controller.signal,
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({ model: fallback, temperature: 0.4, max_tokens: Math.max(maxTokens, 2000), messages: [{ role: "system", content: system }, ...msgs] }),
+        });
+        if (!res2.ok) throw new Error(`IA ${res2.status}`);
+        return String((await res2.json()).choices?.[0]?.message?.content ?? "").trim();
+      }
       if (!res.ok) throw new Error(`IA ${res.status}`);
       return String((await res.json()).choices?.[0]?.message?.content ?? "").trim();
     }

@@ -289,17 +289,25 @@ async function callAI(systemPrompt: string, userPrompt: string, modelOverride?: 
         signal: controller.signal,
       };
       let res = await fetch(url, init);
-      // plano gratuito do Gemini tem limite por minuto: espera e tenta de novo uma vez
-      if (res.status === 429 && provider === "gemini") {
-        await new Promise((r) => setTimeout(r, 20_000));
+      let usedModel = model;
+      if (provider === "gemini" && (res.status === 429 || res.status === 503)) {
+        // plano gratuito: limite por minuto (429) ou modelo lotado (503).
+        // Espera e tenta de novo; se continuar, usa o modelo reserva (AI_FALLBACK_MODEL).
+        await new Promise((r) => setTimeout(r, res.status === 429 ? 20_000 : 4_000));
         res = await fetch(url, init);
+        const fallback = Deno.env.get("AI_FALLBACK_MODEL") || "gemini-flash-lite-latest";
+        if ((res.status === 429 || res.status === 503) && fallback !== model) {
+          usedModel = fallback;
+          const body = JSON.parse(String(init.body));
+          res = await fetch(url, { ...init, body: JSON.stringify({ ...body, model: fallback }) });
+        }
       }
       if (!res.ok) {
         const err = await res.text().catch(() => "");
         throw new Error(`${provider === "gemini" ? "Gemini" : "OpenAI"} error ${res.status}: ${err.slice(0, 300)}`);
       }
       const data = await res.json();
-      return { text: data.choices?.[0]?.message?.content ?? "", model };
+      return { text: data.choices?.[0]?.message?.content ?? "", model: usedModel };
     }
 
     // Default: Anthropic
