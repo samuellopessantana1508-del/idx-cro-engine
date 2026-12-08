@@ -167,6 +167,7 @@ function buildUserPrompt(
   messages: Array<{ direction: string; body: string | null; timestamp: string; id: string; content_type: string }>,
   previousInsight: Record<string, unknown> | null,
   catalog: CatalogItem[] = [],
+  profileName: string | null = null,
 ): string {
   const msgLines = messages.map((m) => {
     const who = m.direction === "inbound" ? "CLIENTE" : "EMPRESA";
@@ -185,7 +186,8 @@ function buildUserPrompt(
       catalog.map((o) => `- id:${o.id} | ${o.name}${o.category ? ` (${o.category})` : ""}${o.price ? ` | R$ ${o.price}` : ""}`).join("\n")}\n`
     : "";
 
-  return `${previousContext}${catalogBlock}
+  const profile = profileName ? `\nNOME DO CONTATO NO PERFIL DO WHATSAPP: ${profileName} (é quem está conversando; nomes de outras pessoas citadas em arquivos ou na conversa são terceiros)\n` : "";
+  return `${previousContext}${catalogBlock}${profile}
 MENSAGENS PARA ANALISAR:
 ${msgLines}
 
@@ -224,6 +226,16 @@ REGRAS PARA PREENCHER:
 - intent: frase curta em português sobre o que o cliente quer agora (ex.: "Quer negociar a proposta enviada"); null só se não houver nada comercial
 - NÃO invente dados. NÃO copie os exemplos. Use SOMENTE o que está nas mensagens${catalog.length ? `
 - matched_offer.id: SOMENTE um id que esteja no CATÁLOGO acima e que corresponda ao que o cliente pediu; confidence alta só se o cliente citou claramente aquele produto/serviço` : ""}`;
+}
+
+/** Nome só vale se aparecer numa mensagem de texto (não em nome de arquivo, contrato, proposta). */
+function sanitizeName(analysis: Record<string, unknown>, msgs: Array<{ body: string | null; content_type: string }>) {
+  const ci = analysis.contact_info as Record<string, any> | undefined;
+  const v = String(ci?.name?.value ?? "").trim();
+  if (!v) return;
+  const first = v.split(/\s+/)[0].toLowerCase();
+  const inText = msgs.some((m) => m.content_type === "text" && String(m.body ?? "").toLowerCase().includes(first));
+  if (!inText && ci?.name) { ci.name.value = null; ci.name.confidence = 0; }
 }
 
 /** Piloto automático: configuração da empresa e catálogo (só quando ligado). */
@@ -812,7 +824,8 @@ Deno.serve(async (req: Request) => {
     if (existingInsight) previousInsight = existingInsight;
 
     const autopilot = await autopilotCatalog(tenantId);
-    const prompt = buildUserPrompt(textMessages, previousInsight, autopilot.catalog);
+    const prompt = buildUserPrompt(textMessages, previousInsight, autopilot.catalog,
+      (conv.contact as { push_name?: string | null } | null)?.push_name ?? null);
 
     let aiResult: { text: string; model: string };
     try {
@@ -825,6 +838,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const analysis = parseAIResponse(aiResult.text);
+    sanitizeName(analysis, textMessages);
     if (!analysis) {
       return json({ error: "ai_parse_failed", raw_length: aiResult.text.length }, 502);
     }
