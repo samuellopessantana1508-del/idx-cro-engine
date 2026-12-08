@@ -290,13 +290,15 @@ async function callAI(systemPrompt: string, userPrompt: string, modelOverride?: 
       };
       let res = await fetch(url, init);
       let usedModel = model;
-      if (provider === "gemini" && (res.status === 429 || res.status === 503)) {
-        // plano gratuito: limite por minuto (429) ou modelo lotado (503).
+      if (provider === "gemini" && [404, 429, 503].includes(res.status)) {
+        // plano gratuito: limite por minuto (429), modelo lotado (503) ou modelo retirado (404).
         // Espera e tenta de novo; se continuar, usa o modelo reserva (AI_FALLBACK_MODEL).
-        await new Promise((r) => setTimeout(r, res.status === 429 ? 20_000 : 4_000));
-        res = await fetch(url, init);
+        if (res.status !== 404) {
+          await new Promise((r) => setTimeout(r, res.status === 429 ? 20_000 : 4_000));
+          res = await fetch(url, init);
+        }
         const fallback = Deno.env.get("AI_FALLBACK_MODEL") || "gemini-flash-lite-latest";
-        if ((res.status === 429 || res.status === 503) && fallback !== model) {
+        if ([404, 429, 503].includes(res.status) && fallback !== model) {
           usedModel = fallback;
           const body = JSON.parse(String(init.body));
           res = await fetch(url, { ...init, body: JSON.stringify({ ...body, model: fallback }) });
