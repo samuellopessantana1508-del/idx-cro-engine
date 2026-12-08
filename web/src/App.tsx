@@ -3994,7 +3994,10 @@ export function App() {
                           {(() => {
                             const order = ["interest", "high_intent", "negotiation", "declared_purchase", "confirmed_sale"];
                             const labels: Record<string, string> = { interest: "Interessado", high_intent: "Quer fechar", negotiation: "Negociando", declared_purchase: "Disse que comprou", confirmed_sale: "Comprou" };
-                            const top = waSaleSignals.filter((x) => x.status !== "rejected").map((x) => x.signal_type).sort((a, b) => order.indexOf(b) - order.indexOf(a))[0];
+                            // momento ATUAL: sinais da última leitura da IA (os antigos ficam na lista "Sinais de venda")
+                            const latest = ((waInsight as { evidence?: { sale_signals?: { type?: string }[] } }).evidence?.sale_signals ?? []).map((x) => String(x.type ?? ""));
+                            const pool = latest.length ? latest : waSaleSignals.filter((x) => x.status !== "rejected").map((x) => x.signal_type);
+                            const top = pool.filter((t) => order.includes(t)).sort((a, b) => order.indexOf(b) - order.indexOf(a))[0];
                             return top && labels[top] ? <span className={`wa-ai-stage-chip ${top}`}>{labels[top]}</span> : null;
                           })()}
                           {waInsight.sentiment && waInsight.sentiment !== "neutral" && (
