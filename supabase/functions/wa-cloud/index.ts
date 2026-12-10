@@ -347,6 +347,50 @@ Deno.serve(async (req) => {
       const r = await syncTemplates(inst);
       return r.ok ? json(r) : json({ error: r.error }, 400);
     }
+    if (action === "create_template" || action === "delete_template") {
+      // modelos pré-aprovados (HSM): criar ou apagar na conta do WhatsApp Business e atualizar a lista do CRO
+      if (!ua.access.write) return json({ error: "Sem permissão" }, 403);
+      const inst = await cloudInstanceOf(tenantId);
+      if (!inst) return json({ error: "Configure a API oficial primeiro" }, 400);
+      const sec = await secretFor(inst);
+      if (!sec?.waba_id) return json({ error: "Informe o ID da conta do WhatsApp Business (WABA ID)" }, 400);
+      const token = await decrypt(sec.access_token_enc);
+      const name = String(body.name ?? "").trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 512);
+      if (!name) return json({ error: "Informe o nome do modelo (letras minúsculas, números e _)" }, 400);
+      if (action === "delete_template") {
+        const r = await graph(token, `${sec.waba_id}/message_templates?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+        if (!r.ok) return json({ error: classifyCloudError(r.body.error ?? {}).message, meta: r.body.error ?? null }, 400);
+        await syncTemplates(inst).catch(() => null);
+        return json({ ok: true, deleted: name });
+      }
+      const category = String(body.category ?? "MARKETING").toUpperCase();
+      if (!["MARKETING", "UTILITY", "AUTHENTICATION"].includes(category)) return json({ error: "Categoria: MARKETING, UTILITY ou AUTHENTICATION" }, 400);
+      let components = Array.isArray(body.components) ? body.components : null;
+      if (!components) {
+        const text = String(body.body_text ?? "").trim();
+        if (!text) return json({ error: "Informe o texto do modelo (body_text) ou os componentes" }, 400);
+        const bodyComp: Record<string, unknown> = { type: "BODY", text };
+        const vars = text.match(/\{\{\d+\}\}/g) ?? [];
+        if (vars.length) {
+          const ex = Array.isArray(body.examples) ? body.examples.map(String) : vars.map((_, i) => `exemplo${i + 1}`);
+          bodyComp.example = { body_text: [ex] };
+        }
+        components = [];
+        if (body.header_text) components.push({ type: "HEADER", format: "TEXT", text: String(body.header_text) });
+        components.push(bodyComp);
+        if (body.footer_text) components.push({ type: "FOOTER", text: String(body.footer_text) });
+        const buttons = Array.isArray(body.buttons) ? body.buttons : [];
+        if (buttons.length) components.push({ type: "BUTTONS", buttons });
+      }
+      const r = await graph(token, `${sec.waba_id}/message_templates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, language: String(body.language ?? "pt_BR"), category, components }),
+      });
+      if (!r.ok) return json({ error: classifyCloudError(r.body.error ?? {}).message, meta: r.body.error ?? null }, 400);
+      await syncTemplates(inst).catch(() => null);
+      return json({ ok: true, id: r.body.id ?? null, status: r.body.status ?? "PENDING", name, category: r.body.category ?? category });
+    }
     if (action === "embedded_config") {
       // dados públicos para abrir o popup da Meta (nada secreto)
       return json({ available: embeddedAvailable(), app_id: APP_ID() || null, config_id: CONFIG_ID() || null, version: SDK_VERSION() });

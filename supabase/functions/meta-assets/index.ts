@@ -90,6 +90,30 @@ Deno.serve(async (req: Request) => {
       return json({ error: "forbidden" }, 403);
     }
 
+    // criar um Pixel (conjunto de dados) novo na conta de anúncios e já deixar selecionado
+    if (body.action === "create_pixel") {
+      const { data: creds } = await supa.from("tenant_meta_credentials").select("*").eq("tenant_id", tenantId).maybeSingle();
+      const adsToken = adsAccessToken(creds);
+      if (!adsToken) return json({ error: "meta_not_connected", detail: "Conecte o Facebook em Integrações antes de criar o Pixel." }, 400);
+      const act = normalizeActId(body.ad_account_id) || creds?.selected_ad_account_id;
+      const name = cleanText(body.name);
+      if (!act) return json({ error: "missing_ad_account", detail: "Informe a conta de anúncios (act_...)." }, 400);
+      if (!name) return json({ error: "missing_name", detail: "Informe o nome do Pixel." }, 400);
+      const res = await fetch(`https://graph.facebook.com/${version}/${act}/adspixels`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ name, access_token: adsToken }),
+      });
+      const created = await res.json().catch(() => ({}));
+      if (!res.ok || !created.id) return json({ error: "meta_create_pixel_failed", detail: created.error ?? created }, 400);
+      const { error } = await supa.from("tenant_meta_credentials").upsert({
+        tenant_id: tenantId, selected_ad_account_id: act, pixel_id: String(created.id), selected_pixel_name: name,
+        integration_status: "connected", enabled: true, updated_by: user.id, last_verified_at: new Date().toISOString(), last_error: null,
+      }, { onConflict: "tenant_id" });
+      if (error) return json({ error: error.message }, 400);
+      return json({ ok: true, pixel_id: String(created.id), pixel_name: name, ad_account_id: act });
+    }
+
     const adAccountId = normalizeActId(body.ad_account_id);
     const pixelId = cleanText(body.pixel_id);
     if (!adAccountId && !pixelId) return json({ error: "missing_meta_asset_selection" }, 400);

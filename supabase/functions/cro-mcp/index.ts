@@ -4,18 +4,22 @@
 // personalizado do Claude.ai), o token no fim do endereço: …/cro-mcp/cro_… (trate o link como senha).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { PROMPTS, TOOLS } from "../_shared/mcp-tools.ts";
+import { FULL_TOOLS, runFullTool, type Ctx } from "../_shared/mcp-full.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const svc = createClient(SUPABASE_URL, SERVICE, { auth: { persistSession: false } });
 
 const SUPPORTED = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER = { name: "idx-cro-engine", title: "IDX CRO Engine", version: "1.0.0" };
+const SERVER = { name: "idx-cro-engine", title: "IDX CRO Engine", version: "2.0.0" };
 const INSTRUCTIONS =
-  "Você está conectado ao CRO (CRM + discador + disparos de WhatsApp + busca de clientes no Google Maps) de uma empresa. " +
+  "Você está conectado ao CRO (CRM, discador, WhatsApp, disparos, automações, formulários, Meta e Google Ads, busca no Google Maps) de uma empresa. " +
   "Responda em português. Comece por resumo_comercial quando precisar de contexto. " +
-  "Nunca envie WhatsApp, inicie/cancele disparos ou altere dados sem mostrar o que vai fazer e receber confirmação explícita do usuário. " +
-  "Interesse demonstrado pela IA não é venda: vendas só são marcadas manualmente no CRO.";
+  "Com token de leitura e ações, você pode fazer tudo o que o usuário faz pela tela do CRO, com as permissões do perfil dele: " +
+  "use as ferramentas próprias (criar_disparo, enviar_whatsapp, criar_modelo_whatsapp, conectar_whatsapp_oficial, criar_pixel_meta, configurar_pixel_meta...) " +
+  "e, para qualquer outra coisa, catalogo_cro + executar_funcao_cro, consultar_tabela, alterar_tabela ou chamar_servico_cro. " +
+  "O usuário autorizou essas ações. Antes de envios em massa, de iniciar disparos e de apagar dados, diga em uma linha o que vai acontecer e com quantas pessoas ou itens. " +
+  "Interesse demonstrado pela IA não é venda: só marque venda quando o usuário pedir.";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -42,7 +46,7 @@ function unauthorized() {
   });
 }
 
-async function handle(msg: Rpc, token: string, who: { scope: string; tenant: string; user: string }) {
+async function handle(msg: Rpc, token: string, who: Ctx) {
   const { id, method, params = {} } = msg;
   switch (method) {
     case "initialize": {
@@ -58,13 +62,25 @@ async function handle(msg: Rpc, token: string, who: { scope: string; tenant: str
       return ok(id, {});
     case "tools/list":
       return ok(id, {
-        tools: TOOLS.filter((t) => !t.write || who.scope === "write").map(({ write: _w, ...t }) => t),
+        tools: [...TOOLS, ...FULL_TOOLS]
+          .filter((t) => !t.write || who.scope === "write")
+          .map(({ write: _w, run: _r, ...t }: any) => t),
       });
     case "tools/call": {
       const name = String(params.name ?? "");
+      const args = (params.arguments ?? {}) as Record<string, unknown>;
+      const full = FULL_TOOLS.find((t) => t.name === name);
+      if (full) {
+        try {
+          const data = await runFullTool(who, full, args as Record<string, any>);
+          const structured = Array.isArray(data) ? { itens: data, total: data.length } : (data && typeof data === "object" ? data : { resultado: data });
+          return ok(id, { content: [{ type: "text", text: JSON.stringify(data, null, 2) }], structuredContent: structured });
+        } catch (e) {
+          return ok(id, { content: [{ type: "text", text: `Não foi possível: ${(e as Error).message}` }], isError: true });
+        }
+      }
       const def = TOOLS.find((t) => t.name === name);
       if (!def) return err(id, -32602, `Ferramenta desconhecida: ${name}`);
-      const args = (params.arguments ?? {}) as Record<string, unknown>;
       const { data, error } = await svc.rpc("mcp_call", { p_token: token, p_tool: name, p_args: args });
       if (error) {
         const message = error.message.replace(/^.*?:\s(?=[A-ZÀ-Ú])/, "");
@@ -103,7 +119,10 @@ Deno.serve(async (req) => {
   if (!token) return unauthorized();
   const { data: who, error: werr } = await svc.rpc("mcp_whoami", { p_token: token });
   if (werr || !who) return unauthorized();
-  const ctx = { scope: who.scope as string, tenant: who.tenant as string, user: who.user as string };
+  const ctx: Ctx = {
+    scope: who.scope as string, tenant: who.tenant as string, user: who.user as string,
+    tenant_id: who.tenant_id as string, user_id: who.user_id as string, token_id: who.token_id as string, svc,
+  };
 
   let body: Rpc | Rpc[];
   try { body = await req.json(); } catch {
