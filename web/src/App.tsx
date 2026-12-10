@@ -52,6 +52,7 @@ import {
   Workflow as WorkflowIcon,
   ClipboardList,
   Bot,
+  ChevronLeft,
 } from "lucide-react";
 import { supabase } from "./lib/supabaseClient";
 import { CrmWorkspace, crmViewTitles } from "./crm/workspace";
@@ -3868,7 +3869,7 @@ export function App() {
             </div>
 
             {waTab === "conversations" && (
-              <div className="wa-chat-layout">
+              <div className={`wa-chat-layout${waSelectedConvId ? " has-thread" : ""}`}>
                 <div className="wa-contact-list">
                   <div className="wa-contact-search">
                     <input placeholder="Buscar contato..." value={waConvSearch} onChange={(e) => setWaConvSearch(e.target.value)} />
@@ -3947,6 +3948,9 @@ export function App() {
                 ) : (
                   <div className="wa-thread">
                     <div className="wa-thread-header">
+                      <button type="button" className="wa-thread-back" aria-label="Voltar para as conversas" onClick={() => { waSelectedConvIdRef.current = ""; setWaSelectedConvId(""); }}>
+                        <ChevronLeft size={20} />
+                      </button>
                       <div className="wa-contact-avatar" style={{ width: 36, height: 36, fontSize: "0.8rem" }}>
                         {(selectedContact?.push_name ?? selectedContact?.wa_id ?? "?").slice(0, 2).toUpperCase()}
                       </div>

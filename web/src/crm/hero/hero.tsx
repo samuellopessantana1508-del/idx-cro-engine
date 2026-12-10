@@ -85,8 +85,9 @@ export function InfinityHero({ tenantName, badges, onEnter }: { tenantName?: str
       const tabbar = document.querySelector<HTMLElement>(".mobile-tabbar");
       const top = narrow && sidebar && getComputedStyle(sidebar).position === "sticky" ? sidebar.offsetHeight : 0;
       const bottom = narrow && tabbar && getComputedStyle(tabbar).display !== "none" ? tabbar.offsetHeight : 0;
-      root.style.setProperty("--hero-top", `${top}px`);
-      root.style.setProperty("--hero-bottom", `${bottom}px`);
+      // só mexe nas variáveis quando o valor muda: reescrever a cada "resize" refazia o layout do palco
+      if (root.style.getPropertyValue("--hero-top") !== `${top}px`) root.style.setProperty("--hero-top", `${top}px`);
+      if (root.style.getPropertyValue("--hero-bottom") !== `${bottom}px`) root.style.setProperty("--hero-bottom", `${bottom}px`);
       scene?.resize();
     };
 

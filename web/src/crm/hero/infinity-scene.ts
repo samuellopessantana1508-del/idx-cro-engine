@@ -283,14 +283,23 @@ export function createInfinityScene(canvas: HTMLCanvasElement, opts: { reducedMo
     return a.spin + (b.spin - a.spin) * t;
   }
 
+  // No celular a barra de endereço some e volta durante a rolagem e dispara "resize".
+  // Redimensionar o canvas WebGL apaga a imagem até o próximo quadro, e isso fazia a tela piscar.
+  // Só redimensiona quando o tamanho muda de verdade, e desenha na hora para não ficar um quadro vazio.
+  let lastW = 0;
+  let lastH = 0;
   function resize() {
     const w = canvas.clientWidth || 1;
     const h = canvas.clientHeight || 1;
+    if (w === lastW && h === lastH) return;
+    lastW = w;
+    lastH = h;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     // em telas estreitas, abre o campo de visão para a peça caber
     camera.fov = w / h < 0.8 ? 48 : w / h < 1.2 ? 40 : 34;
     camera.updateProjectionMatrix();
+    renderer.render(scene, camera);
     renderOnce();
   }
 

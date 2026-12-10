@@ -3955,3 +3955,66 @@ td small {
 .wa-ai-reanalyze:disabled, .wa-sync-refresh:disabled { opacity: .6; cursor: default; }
 .spin { animation: waSpin 0.9s linear infinite; }
 @keyframes waSpin { to { transform: rotate(360deg); } }
+
+/* ==========================================================================
+   Celular: barras estáveis e WhatsApp em tela cheia
+   ========================================================================== */
+.wa-thread-back { display: none; }
+
+@media (max-width: 720px) {
+  html { -webkit-text-size-adjust: 100%; }
+  body { min-height: 100dvh; overscroll-behavior-y: none; }
+  .app-shell { min-height: 100dvh; padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
+
+  /* barras fixas: camada própria e fundo sólido. O desfoque (backdrop-filter) por cima
+     da página rolando faz a barra piscar no Safari e no Chrome do Android */
+  .sidebar {
+    -webkit-transform: translateZ(0);
+    transform: translateZ(0);
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+  }
+  .mobile-tabbar {
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    background: #ffffff;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    -webkit-transform: translateZ(0);
+    transform: translateZ(0);
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+    contain: layout paint;
+  }
+  .mobile-tabbar .nav-button { transition: background-color 0.15s, color 0.15s; -webkit-tap-highlight-color: transparent; }
+  .mobile-more-sheet { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); max-height: calc(100dvh - 200px); overflow-y: auto; }
+
+  /* WhatsApp: no celular mostra a lista OU a conversa, nunca as duas espremidas */
+  .wa-chat-layout { display: block; height: auto; border-radius: 12px; }
+  .wa-chat-layout .wa-contact-list { max-height: none; overflow: visible; border-bottom: 0; }
+  .wa-chat-layout .wa-contact-search { position: static; }
+  .wa-chat-layout:not(.has-thread) .wa-empty-thread { display: none; }
+  .wa-chat-layout.has-thread .wa-contact-list { display: none; }
+  .wa-chat-layout.has-thread .wa-thread {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - 300px);
+    min-height: 420px;
+  }
+  .wa-thread-header { padding: 10px 12px; gap: 10px; }
+  .wa-thread-back {
+    display: inline-grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    margin-left: -4px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--soft);
+    color: var(--ink);
+  }
+  .wa-thread-header-name, .wa-thread-header-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: calc(100vw - 150px); }
+  .wa-thread-messages { padding: 12px 10px; }
+  .wa-msg { max-width: 86%; }
+  .wa-reply textarea { font-size: 16px; }
+}
