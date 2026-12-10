@@ -1,6 +1,13 @@
 import React, { Suspense, lazy } from "react";
 import ReactDOM from "react-dom/client";
 
+// Retorno antigo do Facebook Login vinha como "?section=integrations?meta=connected" (dois "?"),
+// e o CRO abria no início em vez de Integrações. Troca o segundo "?" por "&" antes de ler a URL.
+if (window.location.search.indexOf("?", 1) > 0) {
+  const fixed = "?" + window.location.search.slice(1).replace(/\?/g, "&");
+  window.history.replaceState(null, "", window.location.pathname + fixed + window.location.hash);
+}
+
 const root = ReactDOM.createRoot(document.getElementById("root")!);
 
 // Formulário público, sem login e sem carregar o CRO inteiro:
