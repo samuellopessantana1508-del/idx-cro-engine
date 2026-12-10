@@ -136,8 +136,10 @@ function loadFacebookSdk(appId: string, version: string): Promise<FbSdk> {
 
 type SessionInfo = { phone_number_id?: string; waba_id?: string; business_id?: string };
 
-export function EmbeddedSignupButton({ tenantId, notify, onChannel, label = "Conectar WhatsApp Oficial", ghost }: {
+export function EmbeddedSignupButton({ tenantId, notify, onChannel, label = "Conectar WhatsApp Oficial", ghost, coexistence }: {
   tenantId: string; notify: (m: string) => void; onChannel: (c: WaChannel) => void; label?: string; ghost?: boolean;
+  /** Coexistência: liga a API num número que já usa o app WhatsApp Business, sem tirar o app do celular. */
+  coexistence?: boolean;
 }) {
   const [cfg, setCfg] = useState<api.EmbeddedConfig | null>(null);
   const [busy, setBusy] = useState(false);
@@ -184,7 +186,7 @@ export function EmbeddedSignupButton({ tenantId, notify, onChannel, label = "Con
       const go = () => {
         if (!session && Date.now() - t0 < 3000) { setTimeout(go, 250); return; }
         const s: SessionInfo = session ?? {};
-        api.waEmbeddedConnect(tenantId, { code, waba_id: s.waba_id ?? null, phone_number_id: s.phone_number_id ?? null, business_id: s.business_id ?? null })
+        api.waEmbeddedConnect(tenantId, { code, waba_id: s.waba_id ?? null, phone_number_id: s.phone_number_id ?? null, business_id: s.business_id ?? null, coexistence: !!coexistence })
           .then((r) => {
             onChannel(r.channel);
             if (r.ok) notify(r.warning ? `WhatsApp oficial conectado. Atenção: ${r.warning}` : "WhatsApp oficial conectado!");
@@ -198,7 +200,7 @@ export function EmbeddedSignupButton({ tenantId, notify, onChannel, label = "Con
       config_id: cfg.config_id,
       response_type: "code",
       override_default_response_type: true,
-      extras: { setup: {}, featureType: "", sessionInfoVersion: "3" },
+      extras: { setup: {}, featureType: coexistence ? "whatsapp_business_app_onboarding" : "", sessionInfoVersion: "3" },
     });
   }
 
@@ -300,7 +302,14 @@ function CloudSetup({ tenantId, channel, canConfigure, notify, onChannel }: {
 
       {canConfigure && editing && (
         <div className="wa-embed-box">
-          <EmbeddedSignupButton tenantId={tenantId} notify={notify} onChannel={(ch) => { onChannel(ch); if (ch.cloud?.status === "connected") { setEditing(false); setManual(false); } }} />
+          <EmbeddedSignupButton tenantId={tenantId} notify={notify} label="Conectar mantendo o WhatsApp no celular" coexistence
+            onChannel={(ch) => { onChannel(ch); if (ch.cloud?.status === "connected") { setEditing(false); setManual(false); } }} />
+          <p className="crm-muted small">
+            Para quem já usa o app WhatsApp Business: o número continua funcionando no celular e passa a funcionar também no CRO.
+            Na janela da Meta, escolha conectar o app existente; o celular com o WhatsApp Business precisa estar em mãos para ler o QR Code.
+          </p>
+          <EmbeddedSignupButton tenantId={tenantId} notify={notify} ghost label="Mover o número só para a API"
+            onChannel={(ch) => { onChannel(ch); if (ch.cloud?.status === "connected") { setEditing(false); setManual(false); } }} />
           <ol className="wa-steps">{EMBED_STEPS.map((t) => <li key={t}>{t}</li>)}</ol>
           <p className="crm-muted small">Depois disso o CRO liga o recebimento de mensagens, registra o número e baixa os modelos aprovados sozinho.</p>
           <div className="wa-cloud-actions" style={{ justifyContent: "flex-start" }}>

@@ -206,7 +206,7 @@ async function discoverAssets(token: string): Promise<{ waba_id: string | null; 
   return { waba_id: waba, phone_number_id: nums.body?.data?.[0]?.id ?? null };
 }
 
-async function embeddedConnect(tenantId: string, userId: string, input: { code: string; waba_id?: string; phone_number_id?: string; business_id?: string }) {
+async function embeddedConnect(tenantId: string, userId: string, input: { code: string; waba_id?: string; phone_number_id?: string; business_id?: string; coexistence?: boolean }) {
   if (!embeddedAvailable()) return { ok: false, error: "O cadastro incorporado da Meta ainda não foi configurado no servidor (WA_EMBEDDED_CONFIG_ID)." };
   // 1) troca o código pelo token da empresa (fica no nome do Business Manager do cliente)
   const ex = await graphApp(`oauth/access_token?client_id=${encodeURIComponent(APP_ID())}&client_secret=${encodeURIComponent(APP_SECRET())}&code=${encodeURIComponent(input.code)}`);
@@ -230,12 +230,21 @@ async function embeddedConnect(tenantId: string, userId: string, input: { code: 
   });
   if (error) return { ok: false, error: error.message };
   const inst = (saved as { instance_id: string }).instance_id;
-  // 3) registra o número na API (o PIN de 6 dígitos vira a confirmação em duas etapas do número)
+  // 3) registra o número na API (o PIN de 6 dígitos vira a confirmação em duas etapas do número).
+  //    Coexistência (número que continua no app do celular): a Meta já deixa o número pronto, não registra.
   const pin = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0");
-  const reg = await graph(token, `${phoneId}/register`, { method: "POST", body: JSON.stringify({ messaging_product: "whatsapp", pin }) });
+  const reg = input.coexistence
+    ? { ok: true, status: 200, body: {} as Record<string, any> }
+    : await graph(token, `${phoneId}/register`, { method: "POST", body: JSON.stringify({ messaging_product: "whatsapp", pin }) });
+  if (input.coexistence) {
+    // traz contatos e conversas do app para a API (a Meta só aceita nas primeiras 24 h)
+    for (const sync_type of ["smb_app_state_sync", "history"]) {
+      await graph(token, `${phoneId}/smb_app_data`, { method: "POST", body: JSON.stringify({ messaging_product: "whatsapp", sync_type }) }).catch(() => null);
+    }
+  }
   await svc.from("wa_cloud_credentials").update({
     source: "embedded", business_id: String(input.business_id ?? "").replace(/\D/g, "") || null,
-    pin_enc: reg.ok ? await encrypt(pin) : null,
+    pin_enc: reg.ok && !input.coexistence ? await encrypt(pin) : null,
   }).eq("instance_id", inst);
   // número que já rodava na API: a Meta responde que já está registrado — segue normalmente
   const regWarning = reg.ok ? null : classifyCloudError(reg.body?.error ?? {}).message;
@@ -400,7 +409,7 @@ Deno.serve(async (req) => {
     if (action === "embedded_connect") {
       const code = String(body.code ?? "").trim();
       if (!code) return json({ error: "A Meta não devolveu a autorização. Tente de novo." }, 400);
-      const r = await embeddedConnect(tenantId, ua.user.id, { code, waba_id: body.waba_id, phone_number_id: body.phone_number_id, business_id: body.business_id });
+      const r = await embeddedConnect(tenantId, ua.user.id, { code, waba_id: body.waba_id, phone_number_id: body.phone_number_id, business_id: body.business_id, coexistence: body.coexistence === true });
       const { data: channel } = await ua.db.rpc("wa_channel_get", { p_tenant_id: tenantId });
       return json({ ok: r.ok, error: r.error, warning: r.warning ?? null, channel }, r.ok || channel ? 200 : 400);
     }

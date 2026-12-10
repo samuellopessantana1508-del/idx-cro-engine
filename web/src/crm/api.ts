@@ -692,7 +692,7 @@ export const waCloudSave = (tenantId: string, input: { phone_number_id: string; 
   cloudFn<CloudSaveResult>({ action: "save", tenant_id: tenantId, ...input });
 export type EmbeddedConfig = { available: boolean; app_id: string | null; config_id: string | null; version: string };
 export const waEmbeddedConfig = (tenantId: string) => cloudFn<EmbeddedConfig>({ action: "embedded_config", tenant_id: tenantId });
-export const waEmbeddedConnect = (tenantId: string, input: { code: string; waba_id?: string | null; phone_number_id?: string | null; business_id?: string | null }) =>
+export const waEmbeddedConnect = (tenantId: string, input: { code: string; waba_id?: string | null; phone_number_id?: string | null; business_id?: string | null; coexistence?: boolean }) =>
   cloudFn<CloudSaveResult>({ action: "embedded_connect", tenant_id: tenantId, ...input });
 export const waCloudTest = (tenantId: string) => cloudFn<CloudSaveResult>({ action: "test", tenant_id: tenantId });
 export const waCloudRemove = (tenantId: string) => cloudFn<{ ok: boolean; channel: WaChannel }>({ action: "remove", tenant_id: tenantId });
