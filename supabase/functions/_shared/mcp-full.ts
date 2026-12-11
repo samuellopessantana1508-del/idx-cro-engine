@@ -36,11 +36,21 @@ export const SERVICES: Record<string, string> = {
 };
 
 const sessions = new Map<string, { jwt: string; exp: number }>();
+const pending = new Map<string, Promise<string>>();
 
-// sessão do dono do token, como se ele tivesse entrado no site (fica em memória por até 50 min)
-async function userJwt(ctx: Ctx): Promise<string> {
+// sessão do dono do token, como se ele tivesse entrado no site (fica em memória por até 50 min).
+// Chamadas ao mesmo tempo esperam a mesma sessão: gerar dois links seguidos invalida o primeiro.
+function userJwt(ctx: Ctx): Promise<string> {
   const hit = sessions.get(ctx.user_id);
-  if (hit && hit.exp > Date.now() + 60_000) return hit.jwt;
+  if (hit && hit.exp > Date.now() + 60_000) return Promise.resolve(hit.jwt);
+  const running = pending.get(ctx.user_id);
+  if (running) return running;
+  const p = openSession(ctx).finally(() => pending.delete(ctx.user_id));
+  pending.set(ctx.user_id, p);
+  return p;
+}
+
+async function openSession(ctx: Ctx): Promise<string> {
   const { data, error } = await ctx.svc.auth.admin.generateLink({ type: "magiclink", email: ctx.user });
   const hashed = (data as any)?.properties?.hashed_token;
   if (error || !hashed) throw new Error("Não consegui abrir a sessão do usuário do token: " + (error?.message ?? "sem link"));

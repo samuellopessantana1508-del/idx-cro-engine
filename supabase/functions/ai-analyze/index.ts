@@ -608,6 +608,8 @@ async function upsertInsight(
     evidence: {
       commercial: analysis.commercial ?? {},
       sale_signals: saleSignals ?? [],
+      // cliente, equipe_ou_fornecedor, pessoal ou indefinido: o piloto automático usa para não pôr equipe no CRM
+      contact_type: analysis.contact_type ?? null,
     },
     processing_basis: "legitimate_interest",
     updated_at: new Date().toISOString(),

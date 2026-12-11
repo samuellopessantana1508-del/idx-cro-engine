@@ -94,7 +94,22 @@ export function AutopilotView() {
       const r = data as Settings;
       const c = { ...next, ...r, min_confidence: Number(r.min_confidence), pipeline_id: r.pipeline_id };
       setCfg(c); setSaved(JSON.stringify(c));
-      crm.notify(c.enabled ? "Piloto automático salvo e ligado." : "Configuração salva. O piloto está desligado.");
+      crm.notify(c.enabled ? "Piloto automático salvo e ligado. As conversas dos últimos 30 dias já foram qualificadas." : "Configuração salva. O piloto está desligado.");
+      loadLog();
+    } catch (e) { crm.notify(errorText(e)); }
+    finally { setBusy(false); }
+  };
+
+  // passa a IA de novo pelas conversas já lidas e coloca no CRM quem demonstrou interesse
+  const qualifyNow = async () => {
+    setBusy(true);
+    try {
+      const { data, error } = await api.db().rpc("crm_autopilot_backfill", { p_tenant_id: crm.tenantId, p_days: 60 });
+      if (error) throw error;
+      const r = (data ?? {}) as Record<string, number | string>;
+      if (r.skipped) crm.notify("Ligue o piloto automático primeiro.");
+      else crm.notify(`Pronto: ${r.negociacoes_criadas ?? 0} negociações criadas e ${r.negociacoes_movidas ?? 0} movidas, de ${r.conversas ?? 0} conversas lidas pela IA.`);
+      loadLog();
     } catch (e) { crm.notify(errorText(e)); }
     finally { setBusy(false); }
   };
@@ -206,6 +221,12 @@ export function AutopilotView() {
       {can && (
         <div className="ap-save">
           {dirty && <span className="crm-muted">Alterações não salvas</span>}
+          {cfg.enabled && !dirty && (
+            <button type="button" className="crm-btn" disabled={busy} onClick={() => void qualifyNow()}
+              title="Coloca no CRM, na etapa certa, as conversas dos últimos 60 dias em que a IA viu interesse">
+              Qualificar conversas agora
+            </button>
+          )}
           <button type="button" className="crm-btn primary" disabled={!dirty || busy} onClick={() => save()}>{busy ? "Salvando…" : "Salvar"}</button>
         </div>
       )}
