@@ -46,7 +46,8 @@ declare
   r record; v_analysis jsonb; v_res jsonb;
   v_done int := 0; v_created int := 0; v_moved int := 0; v_skipped int := 0;
 begin
-  if coalesce(auth.role(), '') <> 'service_role' and not idx_private.crm_can(p_tenant_id, 'configure') then
+  -- usuário logado precisa poder configurar o CRM; o servidor (sem usuário) pode rodar direto
+  if auth.uid() is not null and not idx_private.crm_can(p_tenant_id, 'configure') then
     raise exception 'Sem permissão para configurar o CRM';
   end if;
   if not exists (select 1 from crm_autopilot_settings where tenant_id = p_tenant_id and enabled) then
