@@ -194,14 +194,22 @@ function makeEffects(run: Run, flow: Flow, contact: { info: ContactInfo; row: an
       const { data: open } = await svc.from("crm_deals").select("id, stage_id").eq("tenant_id", run.tenant_id).eq("contact_id", contactId).eq("status", "open")
         .order("created_at", { ascending: false }).limit(1).maybeSingle();
       // "criar ou mover": move a negociação aberta; se não houver, cria na etapa escolhida
+      const patchOpen = (): Record<string, unknown> => {
+        const p: Record<string, unknown> = {};
+        if (stage && open && open.stage_id !== stage.id) p.stage_id = stage.id;
+        if (cfg.value && cfg.value > 0) p.value = cfg.value;
+        if (cfg.title && cfg.action === "upsert") p.title = cfg.title.slice(0, 200);
+        return p;
+      };
       if (cfg.action === "upsert" && open) {
-        if (stage && open.stage_id !== stage.id) must(await svc.from("crm_deals").update({ stage_id: stage.id }).eq("id", open.id), "negociação");
+        const p = patchOpen();
+        if (Object.keys(p).length) must(await svc.from("crm_deals").update(p).eq("id", open.id), "negociação");
         return;
       }
       if (cfg.action === "move") {
         if (!open) throw new Error("Contato não tem negociação em aberto para mover");
-        if (!stage || open.stage_id === stage.id) return;
-        must(await svc.from("crm_deals").update({ stage_id: stage.id }).eq("id", open.id), "negociação");
+        const p = patchOpen();
+        if (Object.keys(p).length) must(await svc.from("crm_deals").update(p).eq("id", open.id), "negociação");
         return;
       }
       if (open) { events.push({ node_id: null, event: "deal_exists", detail: { deal_id: open.id } }); return; }

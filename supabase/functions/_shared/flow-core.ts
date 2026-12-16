@@ -446,6 +446,16 @@ export async function step(graph: Graph, state: RunState, ctx: FlowContext, inpu
     if (!node) { s.status = "failed"; s.error = "Bloco não encontrado"; break; }
     const c = node.data.config ?? {};
     const text = (t: string) => interpolate(t, ctx.contact, s.vars, rnd);
+    // valor do card: número fixo ou variável ({var.trigger.total}); aceita "4800", "4800.5", "R$ 4.800,50"
+    const dealValue = (v: unknown): number | null => {
+      if (v == null || v === "") return null;
+      if (typeof v === "number") return Number.isFinite(v) ? v : null;
+      let t = text(String(v)).replace(/[^0-9.,-]/g, "");
+      if (!t) return null;
+      if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+      const n = Number(t);
+      return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
+    };
     fx.log(node.id, "enter");
     try {
       switch (node.type) {
@@ -537,7 +547,7 @@ export async function step(graph: Graph, state: RunState, ctx: FlowContext, inpu
           goto(nextFrom(graph, node.id));
           break;
         case "crm_deal":
-          await fx.crmDeal({ action: c.action === "move" ? "move" : c.action === "upsert" ? "upsert" : "create", stage_id: c.stage_id ?? null, title: c.title ? text(c.title) : undefined, value: c.value != null && c.value !== "" ? Number(c.value) : null });
+          await fx.crmDeal({ action: c.action === "move" ? "move" : c.action === "upsert" ? "upsert" : "create", stage_id: c.stage_id ?? null, title: c.title ? text(c.title) : undefined, value: dealValue(c.value) });
           goto(nextFrom(graph, node.id));
           break;
         case "task":
