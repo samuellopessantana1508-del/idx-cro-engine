@@ -53,6 +53,7 @@ import {
   ClipboardList,
   Bot,
   ChevronLeft,
+  BellRing,
 } from "lucide-react";
 import { supabase } from "./lib/supabaseClient";
 import { CrmWorkspace, crmViewTitles } from "./crm/workspace";
@@ -1265,7 +1266,10 @@ export function App() {
     }
     let rememberedTenant: string | null = null;
     try { rememberedTenant = window.localStorage.getItem("idx:last-tenant"); } catch { /* navegador sem storage */ }
-    const currentTenant = routeTenant ?? loadedTenants.find((item) => item.id === tenantId)
+    // aviso do celular abre já na empresa certa (?tenant=...)
+    const urlTenant = new URLSearchParams(window.location.search).get("tenant");
+    const currentTenant = routeTenant ?? loadedTenants.find((item) => item.id === urlTenant)
+      ?? loadedTenants.find((item) => item.id === tenantId)
       ?? loadedTenants.find((item) => item.id === rememberedTenant) ?? loadedTenants[0];
     setTenantId(currentTenant.id);
     await loadTenantData(currentTenant.id);
@@ -2189,6 +2193,18 @@ export function App() {
     setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "auto" }), 50);
   }, [tenant?.id]);
 
+  // aviso do celular abre a conversa (?conv=...) assim que a lista carregar
+  const pendingConvRef = useRef<string | null>(new URLSearchParams(window.location.search).get("conv"));
+  useEffect(() => {
+    const id = pendingConvRef.current;
+    if (!id || active !== "whatsapp" || !waConversations.some((c) => c.id === id)) return;
+    pendingConvRef.current = null;
+    void selectConversation(id);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("conv"); url.searchParams.delete("tenant");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }, [active, waConversations, selectConversation]);
+
   // Busca uma conversa (ex.: contato novo) e a coloca na lista sem recarregar tudo.
   async function fetchConversationRow(convId: string) {
     if (!supabase || !tenant) return;
@@ -3000,6 +3016,7 @@ export function App() {
               <NavButton icon={<SendIcon />} label="Disparos" active={crmIs("dispatch")} onClick={() => goToCrm({ name: "dispatch" })} />
               <NavButton icon={<WorkflowIcon />} label="Automações WhatsApp" active={crmIs("flows")} onClick={() => goToCrm({ name: "flows" })} />
               <NavButton icon={<Bot />} label="Piloto automático" active={crmIs("autopilot")} onClick={() => goToCrm({ name: "autopilot" })} />
+              <NavButton icon={<BellRing />} label="Notificações" active={crmIs("notifications")} onClick={() => goToCrm({ name: "notifications" })} />
               <NavButton icon={<ClipboardList />} label="Formulários" active={crmIs("forms")} onClick={() => goToCrm({ name: "forms" })} />
               <NavButton icon={<BotIcon />} label="Claude e IA (MCP)" active={crmIs("mcp")} onClick={() => goToCrm({ name: "mcp" })} />
               <NavButton icon={<Flag />} label="Metas" active={crmIs("goals")} onClick={() => goToCrm({ name: "goals" })} />
@@ -3023,6 +3040,7 @@ export function App() {
               <NavButton icon={<SendIcon />} label="Disparos" active={crmIs("dispatch")} onClick={() => goToCrm({ name: "dispatch" })} />
               <NavButton icon={<WorkflowIcon />} label="Automações WhatsApp" active={crmIs("flows")} onClick={() => goToCrm({ name: "flows" })} />
               <NavButton icon={<Bot />} label="Piloto automático" active={crmIs("autopilot")} onClick={() => goToCrm({ name: "autopilot" })} />
+              <NavButton icon={<BellRing />} label="Notificações" active={crmIs("notifications")} onClick={() => goToCrm({ name: "notifications" })} />
               <NavButton icon={<ClipboardList />} label="Formulários" active={crmIs("forms")} onClick={() => goToCrm({ name: "forms" })} />
               <NavButton icon={<BotIcon />} label="Claude e IA (MCP)" active={crmIs("mcp")} onClick={() => goToCrm({ name: "mcp" })} />
             <NavButton icon={<Package />} label="Produtos e serviços" active={crmIs("products")} onClick={() => goToCrm({ name: "products" })} />
@@ -5464,6 +5482,7 @@ export function App() {
           <button type="button" onClick={() => goToCrm({ name: "dispatch" })} className={crmIs("dispatch") ? "active" : ""}><SendIcon size={17} /> Disparos</button>
           <button type="button" onClick={() => goToCrm({ name: "flows" })} className={crmIs("flows") ? "active" : ""}><WorkflowIcon size={17} /> Automações WhatsApp</button>
           <button type="button" onClick={() => goToCrm({ name: "autopilot" })} className={crmIs("autopilot") ? "active" : ""}><Bot size={17} /> Piloto automático</button>
+          <button type="button" onClick={() => goToCrm({ name: "notifications" })} className={crmIs("notifications") ? "active" : ""}><BellRing size={17} /> Notificações</button>
           <button type="button" onClick={() => goToCrm({ name: "forms" })} className={crmIs("forms") ? "active" : ""}><ClipboardList size={17} /> Formulários</button>
           <button type="button" onClick={() => goToCrm({ name: "mcp" })} className={crmIs("mcp") ? "active" : ""}><BotIcon size={17} /> Claude e IA</button>
           <button type="button" onClick={() => goToCrm({ name: "goals" })} className={crmIs("goals") ? "active" : ""}><Flag size={17} /> Metas</button>
@@ -5482,6 +5501,7 @@ export function App() {
           <button type="button" onClick={() => goToCrm({ name: "dispatch" })} className={crmIs("dispatch") ? "active" : ""}><SendIcon size={17} /> Disparos</button>
           <button type="button" onClick={() => goToCrm({ name: "flows" })} className={crmIs("flows") ? "active" : ""}><WorkflowIcon size={17} /> Automações WhatsApp</button>
           <button type="button" onClick={() => goToCrm({ name: "autopilot" })} className={crmIs("autopilot") ? "active" : ""}><Bot size={17} /> Piloto automático</button>
+          <button type="button" onClick={() => goToCrm({ name: "notifications" })} className={crmIs("notifications") ? "active" : ""}><BellRing size={17} /> Notificações</button>
           <button type="button" onClick={() => goToCrm({ name: "forms" })} className={crmIs("forms") ? "active" : ""}><ClipboardList size={17} /> Formulários</button>
           <button type="button" onClick={() => goToCrm({ name: "mcp" })} className={crmIs("mcp") ? "active" : ""}><BotIcon size={17} /> Claude e IA</button>
           <button type="button" onClick={() => goToCrm({ name: "goals" })} className={crmIs("goals") ? "active" : ""}><Flag size={17} /> Metas</button>

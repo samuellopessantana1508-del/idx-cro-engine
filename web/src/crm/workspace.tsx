@@ -23,6 +23,7 @@ import { DispatchView } from "./dispatch";
 import { McpView } from "./mcp";
 const FlowsView = lazy(() => import("./flows").then((m) => ({ default: m.FlowsView })));
 const AutopilotView = lazy(() => import("./autopilot").then((m) => ({ default: m.AutopilotView })));
+const NotificationsView = lazy(() => import("./notifications").then((m) => ({ default: m.NotificationsView })));
 const FormsView = lazy(() => import("../forms/admin").then((m) => ({ default: m.FormsView })));
 import { AssistantModal, type AssistantContext } from "./assistant";
 import type { AssistantPlan } from "./types";
@@ -48,6 +49,7 @@ export const crmViewTitles: Record<CrmView["name"], string> = {
   flows: "Automações de WhatsApp",
   forms: "Formulários",
   autopilot: "Piloto automático",
+  notifications: "Notificações no celular",
   mcp: "Conectar ao Claude (MCP)",
 };
 
@@ -202,6 +204,7 @@ function ViewSwitch({ view }: { view: CrmView }) {
     case "dispatch": return <DispatchView />;
     case "flows": return <Suspense fallback={<div className="crm-page"><p className="crm-muted">Carregando automações…</p></div>}><FlowsView /></Suspense>;
     case "autopilot": return <Suspense fallback={<div className="crm-page"><p className="crm-muted">Carregando…</p></div>}><AutopilotView /></Suspense>;
+    case "notifications": return <Suspense fallback={<div className="crm-page"><p className="crm-muted">Carregando…</p></div>}><NotificationsView /></Suspense>;
     case "forms": return <Suspense fallback={<div className="crm-page"><p className="crm-muted">Carregando formulários…</p></div>}><FormsView /></Suspense>;
     case "mcp": return <McpView />;
     default: return null;
@@ -236,7 +239,7 @@ function QuickCreateMenu({ onPick }: { onPick: (k: QuickCreateKind) => void }) {
 }
 
 function NotificationBell() {
-  const { tenantId, userId, refreshKey, openDeal, openContact, notify } = useCtx();
+  const { tenantId, userId, refreshKey, openDeal, openContact, notify, navigate } = useCtx();
   const [items, setItems] = useState<CrmNotification[]>([]);
   const [open, setOpen] = useState(false);
   const load = useCallback(() => { api.loadNotifications(tenantId, userId).then(setItems).catch(() => setItems([])); }, [tenantId, userId]);
@@ -251,6 +254,8 @@ function NotificationBell() {
     if (!n.read_at) void api.markNotificationsRead([n.id]).then(load).catch(() => undefined);
     if (n.link_type === "deal" && n.link_id) openDeal(n.link_id);
     else if (n.link_type === "contact" && n.link_id) openContact(n.link_id);
+    else if (n.link_type === "campaign") navigate({ name: "dispatch" });
+    else if (n.url) window.location.assign(n.url);
   }
 
   return (
@@ -261,6 +266,7 @@ function NotificationBell() {
       {open && (
         <div className="crm-menu right wide" onMouseLeave={() => setOpen(false)}>
           <div className="crm-menu-head"><strong>Notificações</strong>{unread.length > 0 && <button type="button" className="crm-link" onClick={markAll}><Check size={13} /> Marcar todas como lidas</button>}</div>
+          <button type="button" className="crm-link pad" onClick={() => { setOpen(false); navigate({ name: "notifications" }); }}>Receber no celular e escolher o que avisar</button>
           {items.length === 0 ? <p className="crm-muted small pad">Nenhuma notificação. Alertas de automações aparecem aqui.</p> : items.slice(0, 15).map((n) => (
             <button type="button" key={n.id} className={`crm-notif sev-${n.severity}${n.read_at ? "" : " unread"}`} onClick={() => go(n)}>
               <strong>{n.title}</strong>

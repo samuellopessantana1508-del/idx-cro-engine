@@ -27,6 +27,9 @@ function formSlug(): string | null {
 const slug = formSlug();
 const formMatch = slug ? [slug, slug] : null;
 
+// notificações no celular: o service worker fica registrado fora dos formulários públicos
+if (!formMatch) void import("./lib/push").then((m) => m.registerServiceWorker()).catch(() => undefined);
+
 if (formMatch) {
   const PublicFormPage = lazy(() => import("./forms/public-page").then((m) => ({ default: m.PublicFormPage })));
   root.render(

@@ -389,7 +389,9 @@ export type CrmNotification = {
   title: string;
   body: string | null;
   severity: "info" | "warning" | "critical";
-  link_type: "deal" | "contact" | "task" | "company" | null;
+  link_type: "deal" | "contact" | "task" | "company" | "conversation" | "campaign" | null;
+  category?: string | null;
+  url?: string | null;
   link_id: string | null;
   read_at: string | null;
   created_at: string;
@@ -464,6 +466,7 @@ export type CrmView =
   | { name: "flows" }
   | { name: "forms" }
   | { name: "autopilot" }
+  | { name: "notifications" }
   | { name: "mcp" };
 
 export type DialOutcome = "talked" | "meeting" | "callback" | "no_answer" | "not_interested" | "invalid";

@@ -9,10 +9,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0a0a0a" />
     <link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="10" fill="%230a0a0a"/><text x="32" y="40" text-anchor="middle" font-family="Arial" font-size="22" font-weight="700" fill="white">IDX</text></svg>' />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="CRO" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <title>IDX CRO Engine</title>
     <script>
       // formulário público (/f/...): o cliente final não vê o nome nem o ícone do CRO
-      if (/^\/f\//.test(location.pathname)) { document.title = "\u200e"; document.querySelector('link[rel="icon"]').remove(); }
+      if (/^\/f\//.test(location.pathname)) { document.title = "\u200e"; document.querySelectorAll('link[rel="icon"], link[rel="manifest"], link[rel="apple-touch-icon"]').forEach((l) => l.remove()); }
     </script>
   </head>
   <body>
