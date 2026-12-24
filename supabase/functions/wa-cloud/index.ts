@@ -196,14 +196,22 @@ async function graphApp(path: string) {
 }
 
 /** Descobre a conta (WABA) e o número quando a janela da Meta não informou (ex.: popup fechado cedo). */
-async function discoverAssets(token: string): Promise<{ waba_id: string | null; phone_number_id: string | null }> {
-  const dbg = await graphApp(`debug_token?input_token=${encodeURIComponent(token)}&access_token=${encodeURIComponent(`${APP_ID()}|${APP_SECRET()}`)}`);
-  const scopes = (dbg.body?.data?.granular_scopes ?? []) as { scope: string; target_ids?: string[] }[];
-  const waba = scopes.find((x) => x.scope === "whatsapp_business_management")?.target_ids?.[0]
-    ?? scopes.find((x) => x.scope === "whatsapp_business_messaging")?.target_ids?.[0] ?? null;
+async function discoverAssets(token: string, knownWaba: string | null = null, coexistence = false): Promise<{ waba_id: string | null; phone_number_id: string | null }> {
+  let waba = knownWaba;
+  if (!waba) {
+    const dbg = await graphApp(`debug_token?input_token=${encodeURIComponent(token)}&access_token=${encodeURIComponent(`${APP_ID()}|${APP_SECRET()}`)}`);
+    const scopes = (dbg.body?.data?.granular_scopes ?? []) as { scope: string; target_ids?: string[] }[];
+    waba = scopes.find((x) => x.scope === "whatsapp_business_management")?.target_ids?.[0]
+      ?? scopes.find((x) => x.scope === "whatsapp_business_messaging")?.target_ids?.[0] ?? null;
+  }
   if (!waba) return { waba_id: null, phone_number_id: null };
-  const nums = await graph(token, `${waba}/phone_numbers?fields=id,display_phone_number,verified_name`);
-  return { waba_id: waba, phone_number_id: nums.body?.data?.[0]?.id ?? null };
+  const nums = await graph(token, `${waba}/phone_numbers?fields=id,display_phone_number,verified_name,is_on_biz_app`);
+  const list = (nums.body?.data ?? []) as { id: string; is_on_biz_app?: boolean }[];
+  // a conta pode ter vários números: na coexistência, o certo é o que continua no app do celular
+  const pick = (coexistence ? list.filter((n) => n.is_on_biz_app) : list);
+  const chosen = pick.length ? pick : list;
+  if (coexistence && chosen.length > 1) return { waba_id: waba, phone_number_id: null };
+  return { waba_id: waba, phone_number_id: chosen[0]?.id ?? null };
 }
 
 async function embeddedConnect(tenantId: string, userId: string, input: { code: string; waba_id?: string; phone_number_id?: string; business_id?: string; coexistence?: boolean }) {
@@ -216,7 +224,7 @@ async function embeddedConnect(tenantId: string, userId: string, input: { code: 
   let wabaId = String(input.waba_id ?? "").replace(/\D/g, "") || null;
   let phoneId = String(input.phone_number_id ?? "").replace(/\D/g, "") || null;
   if (!wabaId || !phoneId) {
-    const found = await discoverAssets(token);
+    const found = await discoverAssets(token, wabaId, !!input.coexistence);
     wabaId = wabaId ?? found.waba_id;
     phoneId = phoneId ?? found.phone_number_id;
   }
@@ -236,12 +244,6 @@ async function embeddedConnect(tenantId: string, userId: string, input: { code: 
   const reg = input.coexistence
     ? { ok: true, status: 200, body: {} as Record<string, any> }
     : await graph(token, `${phoneId}/register`, { method: "POST", body: JSON.stringify({ messaging_product: "whatsapp", pin }) });
-  if (input.coexistence) {
-    // traz contatos e conversas do app para a API (a Meta só aceita nas primeiras 24 h)
-    for (const sync_type of ["smb_app_state_sync", "history"]) {
-      await graph(token, `${phoneId}/smb_app_data`, { method: "POST", body: JSON.stringify({ messaging_product: "whatsapp", sync_type }) }).catch(() => null);
-    }
-  }
   await svc.from("wa_cloud_credentials").update({
     source: "embedded", business_id: String(input.business_id ?? "").replace(/\D/g, "") || null,
     pin_enc: reg.ok && !input.coexistence ? await encrypt(pin) : null,
@@ -252,8 +254,22 @@ async function embeddedConnect(tenantId: string, userId: string, input: { code: 
   // 4) liga o webhook desta conta ao CRO, confere o número e baixa os modelos
   const test = await testConnection(inst);
   if (test.ok) await syncTemplates(inst).catch(() => null);
+  // 5) coexistência: só agora, com o webhook ligado, pede a agenda e as conversas antigas.
+  //    A Meta aceita cada pedido uma única vez e nas primeiras 24 h; antes do webhook, os dados se perderiam.
+  let syncWarning: string | null = null;
+  if (input.coexistence && test.ok) {
+    if (test.warning) syncWarning = `${test.warning} As conversas antigas ainda não foram pedidas: corrija e conecte de novo em até 24 horas.`;
+    else for (const sync_type of ["smb_app_state_sync", "history"]) {
+      const r = await graph(token, `${phoneId}/smb_app_data`, { method: "POST", body: JSON.stringify({ messaging_product: "whatsapp", sync_type }) })
+        .catch((e) => ({ ok: false, status: 0, body: { error: { message: (e as Error).message } } as Record<string, any> }));
+      if (!r.ok) {
+        console.error("smb_app_data", sync_type, JSON.stringify(r.body?.error ?? {}));
+        if (sync_type === "history") syncWarning = `Conectado, mas a Meta não liberou as conversas antigas: ${classifyCloudError(r.body?.error ?? {}).message}`;
+      }
+    }
+  }
   const already = /already|registrad|registered/i.test(String(reg.body?.error?.message ?? "") + String(reg.body?.error?.error_user_msg ?? ""));
-  return { ok: test.ok, error: test.ok ? undefined : test.error, warning: test.ok ? (test.warning ?? (regWarning && !already ? `Registro do número: ${regWarning}` : null)) : undefined };
+  return { ok: test.ok, error: test.ok ? undefined : test.error, warning: test.ok ? (syncWarning ?? test.warning ?? (regWarning && !already ? `Registro do número: ${regWarning}` : null)) : undefined };
 }
 
 // ---------------------------------------------------------------------------
@@ -291,7 +307,22 @@ async function handleWebhook(req: Request, instanceId: string) {
   let payload: unknown;
   try { payload = JSON.parse(raw); } catch { return new Response("bad request", { status: 400 }); }
 
-  const { messages, statuses } = parseCloudWebhook(payload, sec.phone_number_id);
+  const { messages, statuses, echoes, amends, history, contacts, historyProgress, historyDeclined, removedReason } =
+    parseCloudWebhook(payload, sec.phone_number_id, sec.waba_id);
+  // Coexistência. Se o banco falhar, responde erro para a Meta reenviar (as gravações não duplicam).
+  let failed = false;
+  const save = async (fn: string, args: Record<string, unknown>) => {
+    const { error } = await svc.rpc(fn, { p_instance: instanceId, ...args });
+    if (error) { console.error(fn, error.message); failed = true; }
+  };
+  if (contacts.length) await save("wa_cloud_contacts", { p_contacts: contacts });
+  for (let i = 0; i < history.length; i += 500) await save("wa_cloud_history", { p_msgs: history.slice(i, i + 500) });
+  if (!failed && (historyProgress !== null || historyDeclined)) await save("wa_cloud_history_progress", { p_progress: historyProgress, p_declined: historyDeclined });
+  for (const m of echoes) await save("wa_cloud_echo", { p_msg: m });
+  for (const a of amends) await save("wa_cloud_amend", { p_wa_message_id: a.id, p_body: a.body, p_revoked: a.revoked });
+  if (removedReason) await save("wa_cloud_mark", { p_ok: false, p_phone: null, p_info: {}, p_error: `O WhatsApp foi desconectado do CRO pelo celular ou pela Meta (${removedReason}). Conecte de novo.` });
+  if (failed) return new Response("retry", { status: 500 });
+
   let inbound = 0;
   for (const msg of messages) {
     const { error } = await svc.rpc("wa_gw_ingest", { p_token: null, p_instance: instanceId, p_msg: msg });

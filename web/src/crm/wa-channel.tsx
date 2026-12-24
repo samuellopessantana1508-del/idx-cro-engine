@@ -307,6 +307,7 @@ function CloudSetup({ tenantId, channel, canConfigure, notify, onChannel }: {
           <p className="crm-muted small">
             Para quem já usa o app WhatsApp Business: o número continua funcionando no celular e passa a funcionar também no CRO.
             Na janela da Meta, escolha conectar o app existente; o celular com o WhatsApp Business precisa estar em mãos para ler o QR Code.
+            No celular, aceite compartilhar as conversas: as antigas aparecem aqui aos poucos, sem acionar automações. Depois disso, o que a equipe responder pelo celular também aparece no CRO, e o robô espera 2 horas naquela conversa.
           </p>
           <EmbeddedSignupButton tenantId={tenantId} notify={notify} ghost label="Mover o número só para a API"
             onChannel={(ch) => { onChannel(ch); if (ch.cloud?.status === "connected") { setEditing(false); setManual(false); } }} />

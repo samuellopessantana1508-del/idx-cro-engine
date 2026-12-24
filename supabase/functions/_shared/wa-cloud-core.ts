@@ -75,45 +75,116 @@ export type StatusUpdate = { id: string; status: string; error: string | null };
 
 const TYPES = new Set(["text", "image", "audio", "video", "document", "location", "sticker", "reaction"]);
 
+export type Amend = { id: string; body: string | null; revoked: boolean };
+export type AppContact = { phone: string; name: string | null; action: "add" | "remove" };
+export type CloudWebhook = {
+  messages: InboundMsg[]; statuses: StatusUpdate[];
+  /** Coexistência: enviadas pelo celular, edições/exclusões, conversas antigas, agenda e desconexão. */
+  echoes: InboundMsg[]; amends: Amend[]; history: InboundMsg[]; contacts: AppContact[];
+  historyProgress: number | null; historyDeclined: boolean; removedReason: string | null;
+};
+
+const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "");
+const isoTs = (v: unknown) => { const n = Number(v); return new Date(Number.isFinite(n) && n > 0 ? n * 1000 : Date.now()).toISOString(); };
+
+/** Texto e tipo de uma mensagem da Meta (recebida, enviada pelo celular ou do histórico). */
+function readContent(m: Record<string, any>): { body: string | null; type: string; mime: string | null } {
+  const t = String(m.type ?? "unknown");
+  let body: string | null = null;
+  let type = TYPES.has(t) ? t : "unknown";
+  if (t === "text") body = m.text?.body ?? null;
+  else if (["image", "video", "document", "sticker", "audio"].includes(t)) body = m[t]?.caption ?? (t === "document" ? m.document?.filename ?? null : null);
+  else if (t === "button") { body = m.button?.text ?? null; type = "text"; }
+  else if (t === "interactive") { body = m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? null; type = "text"; }
+  else if (t === "location") body = [m.location?.name, m.location?.address, `${m.location?.latitude},${m.location?.longitude}`].filter(Boolean).join(" · ");
+  else if (t === "reaction") body = m.reaction?.emoji ?? null;
+  else if (t === "contacts") { type = "contact"; body = (m.contacts ?? []).map((c: any) => [c?.name?.formatted_name, c?.phones?.[0]?.phone].filter(Boolean).join(" ")).join("; ") || null; }
+  else if (t === "media_placeholder") body = "[arquivo enviado antes da conexão]";
+  return { body, type, mime: m[t]?.mime_type ?? null };
+}
+
+const HISTORY_STATUS: Record<string, string> = { sent: "sent", delivered: "delivered", read: "read", played: "read", pending: "pending", error: "failed" };
+
 /** Lê o webhook da Meta. Ignora mudanças de outro número (phone_number_id diferente). */
-export function parseCloudWebhook(payload: unknown, phoneNumberId: string | null): { messages: InboundMsg[]; statuses: StatusUpdate[] } {
-  const messages: InboundMsg[] = [];
-  const statuses: StatusUpdate[] = [];
+export function parseCloudWebhook(payload: unknown, phoneNumberId: string | null, wabaId: string | null = null): CloudWebhook {
+  const out: CloudWebhook = { messages: [], statuses: [], echoes: [], amends: [], history: [], contacts: [], historyProgress: null, historyDeclined: false, removedReason: null };
   const entries = (payload as { entry?: unknown[] })?.entry ?? [];
   for (const entry of entries as Record<string, any>[]) {
     for (const change of (entry?.changes ?? []) as Record<string, any>[]) {
-      if (change?.field && change.field !== "messages") continue;
+      const field = String(change?.field ?? "messages");
       const v = change?.value ?? {};
+      if (field === "account_update") {
+        // sem phone_number_id: só vale se for a conta desta conexão
+        if (v.event === "PARTNER_REMOVED" && wabaId && String(v.waba_info?.waba_id ?? "") === String(wabaId)) {
+          out.removedReason = String(v.disconnection_info?.reason ?? "ACCOUNT_DISCONNECTED");
+        }
+        continue;
+      }
       if (phoneNumberId && v?.metadata?.phone_number_id && String(v.metadata.phone_number_id) !== String(phoneNumberId)) continue;
+
+      if (field === "smb_message_echoes") {
+        for (const m of (v.message_echoes ?? []) as Record<string, any>[]) {
+          if (m?.type === "revoke") { if (m.revoke?.original_message_id) out.amends.push({ id: String(m.revoke.original_message_id), body: null, revoked: true }); continue; }
+          if (m?.type === "edit") {
+            if (m.edit?.original_message_id) out.amends.push({ id: String(m.edit.original_message_id), body: readContent(m.edit.message ?? {}).body, revoked: false });
+            continue;
+          }
+          if (!m?.id || !digits(m.to)) continue;
+          out.echoes.push({
+            from_me: true, wa_id: digits(m.to), phone: digits(m.to), push_name: null, ...readContent(m),
+            wa_message_id: String(m.id), ts: isoTs(m.timestamp), quoted_id: m.context?.id ?? null, via: "whatsapp_app",
+          });
+        }
+        continue;
+      }
+      if (field === "history") {
+        const own = digits(v.metadata?.display_phone_number);
+        for (const h of (v.history ?? []) as Record<string, any>[]) {
+          if ((h.errors ?? []).some((e: any) => Number(e?.code) === 2593109)) { out.historyDeclined = true; continue; }
+          const pr = Number(h.metadata?.progress);
+          if (Number.isFinite(pr)) out.historyProgress = Math.max(out.historyProgress ?? 0, pr);
+          for (const th of (h.threads ?? []) as Record<string, any>[]) {
+            const wa = digits(th.context?.wa_id) || digits(th.id);
+            if (!wa) continue;
+            for (const m of (th.messages ?? []) as Record<string, any>[]) {
+              if (!m?.id) continue;
+              const fromMe = own ? digits(m.from) === own : digits(m.from) !== wa;
+              out.history.push({
+                from_me: fromMe, wa_id: wa, phone: wa, ...readContent(m), wa_message_id: String(m.id), ts: isoTs(m.timestamp),
+                quoted_id: m.context?.id ?? null, status: HISTORY_STATUS[String(m.history_context?.status ?? "").toLowerCase()] ?? "delivered",
+              });
+            }
+          }
+        }
+        continue;
+      }
+      if (field === "smb_app_state_sync") {
+        for (const c of (v.state_sync ?? []) as Record<string, any>[]) {
+          if (c?.type && c.type !== "contact") continue;
+          const phone = digits(c?.contact?.phone_number);
+          if (phone) out.contacts.push({ phone, name: c.contact.full_name || c.contact.first_name || null, action: c.action === "remove" ? "remove" : "add" });
+        }
+        continue;
+      }
+      if (field !== "messages") continue;
+
       const names = new Map<string, string>();
       for (const c of (v.contacts ?? []) as Record<string, any>[]) if (c?.wa_id) names.set(String(c.wa_id), String(c?.profile?.name ?? ""));
       for (const m of (v.messages ?? []) as Record<string, any>[]) {
         if (!m?.id || !m?.from) continue;
-        const t = String(m.type ?? "unknown");
-        let body: string | null = null;
-        let type = TYPES.has(t) ? t : "unknown";
-        if (t === "text") body = m.text?.body ?? null;
-        else if (["image", "video", "document", "sticker", "audio"].includes(t)) body = m[t]?.caption ?? (t === "document" ? m.document?.filename ?? null : null);
-        else if (t === "button") { body = m.button?.text ?? null; type = "text"; }
-        else if (t === "interactive") { body = m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? null; type = "text"; }
-        else if (t === "location") body = [m.location?.name, m.location?.address, `${m.location?.latitude},${m.location?.longitude}`].filter(Boolean).join(" · ");
-        else if (t === "reaction") body = m.reaction?.emoji ?? null;
-        else if (t === "contacts") { type = "contact"; body = (m.contacts ?? []).map((c: any) => [c?.name?.formatted_name, c?.phones?.[0]?.phone].filter(Boolean).join(" ")).join("; ") || null; }
-        const ts = Number(m.timestamp);
-        messages.push({
-          from_me: false, wa_id: String(m.from), phone: String(m.from), push_name: names.get(String(m.from)) || null,
-          body, type, wa_message_id: String(m.id), ts: Number.isFinite(ts) && ts > 0 ? new Date(ts * 1000).toISOString() : new Date().toISOString(),
-          quoted_id: m.context?.id ?? null, mime: m[t]?.mime_type ?? null, via: "cloud_api",
+        out.messages.push({
+          from_me: false, wa_id: String(m.from), phone: String(m.from), push_name: names.get(String(m.from)) || null, ...readContent(m),
+          wa_message_id: String(m.id), ts: isoTs(m.timestamp), quoted_id: m.context?.id ?? null, via: "cloud_api",
         });
       }
       for (const s of (v.statuses ?? []) as Record<string, any>[]) {
         if (!s?.id || !s?.status) continue;
         const e = (s.errors ?? [])[0];
-        statuses.push({ id: String(s.id), status: String(s.status), error: e ? classifyCloudError(e).message : null });
+        out.statuses.push({ id: String(s.id), status: String(s.status), error: e ? classifyCloudError(e).message : null });
       }
     }
   }
-  return { messages, statuses };
+  return out;
 }
 
 /** Modelo como a Meta devolve → como o CRO guarda (texto do corpo e nº de variáveis). */

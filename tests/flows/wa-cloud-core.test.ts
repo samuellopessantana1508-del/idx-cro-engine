@@ -74,3 +74,43 @@ test("botões de resposta (menu da automação) no formato da Meta", () => {
   assert.deepEqual([i.type, i.body.text, i.footer.text], ["button", "Posso te enviar a apresentação?", "Douratto"]);
   assert.deepEqual(i.action.buttons.map((b: any) => [b.reply.id, b.reply.title]), [["opt1", "Quero receber"], ["opt2", "Agora não"], ["opt3", "Uma opção bem compri"]]);
 });
+
+const coex = (field: string, value: Record<string, unknown>, pnid = "111") => ({ object: "whatsapp_business_account", entry: [{ id: "WABA1", changes: [{ field, value: { messaging_product: "whatsapp", metadata: { display_phone_number: "556499428331", phone_number_id: pnid }, ...value } }] }] });
+
+test("coexistência: mensagem enviada pelo celular, edição e exclusão", () => {
+  const r = parseCloudWebhook(coex("smb_message_echoes", { message_echoes: [
+    { from: "556499428331", to: "5564911112222", id: "wamid.e1", timestamp: "1700000000", type: "text", text: { body: "Pode vir às 15h" } },
+    { from: "556499428331", to: "5564911112222", id: "wamid.e2", timestamp: "1700000001", type: "image", image: { caption: "sala", mime_type: "image/jpeg" } },
+    { from: "556499428331", to: "5564911112222", id: "wamid.e3", timestamp: "1700000002", type: "revoke", revoke: { original_message_id: "wamid.e1" } },
+    { from: "556499428331", to: "5564911112222", id: "wamid.e4", timestamp: "1700000003", type: "edit", edit: { original_message_id: "wamid.e2", message: { type: "image", image: { caption: "sala nova" } } } },
+  ] }), "111");
+  assert.equal(r.messages.length, 0, "não é mensagem do cliente");
+  assert.equal(r.echoes.length, 2);
+  assert.deepEqual([r.echoes[0].from_me, r.echoes[0].wa_id, r.echoes[0].body, r.echoes[1].type], [true, "5564911112222", "Pode vir às 15h", "image"]);
+  assert.deepEqual(r.amends, [{ id: "wamid.e1", body: null, revoked: true }, { id: "wamid.e2", body: "sala nova", revoked: false }]);
+});
+
+test("coexistência: histórico com quem enviou, situação e andamento; recusa; outro número é ignorado", () => {
+  const value = { history: [{ metadata: { phase: 0, chunk_order: 1, progress: 55 }, threads: [{ id: "5564911112222", messages: [
+    { from: "5564911112222", id: "wamid.h1", timestamp: "1690000000", type: "text", text: { body: "Oi" }, history_context: { status: "READ" } },
+    { from: "556499428331", to: "5564911112222", id: "wamid.h2", timestamp: "1690000060", type: "media_placeholder", history_context: { status: "played" } },
+  ] }] }] };
+  const r = parseCloudWebhook(coex("history", value), "111");
+  assert.deepEqual(r.history.map((m) => [m.from_me, m.wa_id, m.status, m.type]), [[false, "5564911112222", "read", "text"], [true, "5564911112222", "read", "unknown"]]);
+  assert.equal(r.historyProgress, 55);
+  assert.equal(r.messages.length, 0);
+  assert.equal(parseCloudWebhook(coex("history", value, "222"), "111").history.length, 0);
+  assert.equal(parseCloudWebhook(coex("history", { history: [{ errors: [{ code: 2593109 }] }] }), "111").historyDeclined, true);
+});
+
+test("coexistência: agenda e desconexão pelo celular", () => {
+  const r = parseCloudWebhook(coex("smb_app_state_sync", { state_sync: [
+    { type: "contact", action: "add", contact: { full_name: "Rita Lima", first_name: "Rita", phone_number: "5564911112222" } },
+    { type: "contact", action: "remove", contact: { phone_number: "5564933334444" } },
+    { type: "contact", action: "add", contact: { full_name: "Sem número" } },
+  ] }), "111");
+  assert.deepEqual(r.contacts, [{ phone: "5564911112222", name: "Rita Lima", action: "add" }, { phone: "5564933334444", name: null, action: "remove" }]);
+  const gone = { entry: [{ id: "BM", changes: [{ field: "account_update", value: { event: "PARTNER_REMOVED", waba_info: { waba_id: "WABA1" }, disconnection_info: { reason: "PRIMARY_INACTIVITY" } } }] }] };
+  assert.equal(parseCloudWebhook(gone, "111", "WABA1").removedReason, "PRIMARY_INACTIVITY");
+  assert.equal(parseCloudWebhook(gone, "111", "OUTRA").removedReason, null);
+});

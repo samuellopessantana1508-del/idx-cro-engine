@@ -222,6 +222,18 @@ Botão "Conectar WhatsApp Oficial" em WhatsApp → Conexão → API oficial (Emb
 2. `wa-cloud` `embedded_connect`: troca o código pelo token da empresa (`META_APP_ID`/`META_APP_SECRET`), descobre conta/número pelo `debug_token` se a janela não informou, guarda tudo criptografado (`wa_cloud_credentials.source = 'embedded'`), registra o número (`/register` com PIN de 6 dígitos guardado criptografado; "já registrado" não é erro), liga o webhook da conta ao endereço da empresa (`subscribed_apps` com `override_callback_uri` + `verify_token`), confere o número e baixa os modelos.
 3. A assinatura do webhook usa a chave do app da IDX.
 
+Coexistência (botão "Conectar mantendo o WhatsApp no celular", `featureType: whatsapp_business_app_onboarding`):
+- O número não é registrado de novo. Se a Meta devolver só a conta, o CRO escolhe o número com `is_on_biz_app`.
+- Agenda e histórico (`smb_app_data`) são pedidos só depois de o webhook ligar: a Meta aceita cada pedido uma vez, nas primeiras 24 h.
+- `history` → `wa_cloud_history`: entra com `raw_payload.import = 'history'` e não aciona automação, cadência, aviso, SAIR, atribuição ou IA.
+- `smb_message_echoes` → `wa_cloud_echo`: resposta pelo celular aparece na conversa e pausa o robô por 2 h (resposta em menos de 15 s é tratada como saudação automática do app e não pausa).
+- `smb_app_state_sync` → `wa_app_contacts`: agenda sem acesso pela tela; o nome só é usado em quem tem conversa.
+- `account_update` / `PARTNER_REMOVED`: marca a conexão como desligada.
+- Publicação, nesta ordem: 1) migration `20261224120000_wa_coexistence.sql`; 2) função `wa-cloud`; 3) painel.
+- No app da Meta, assinar os campos de webhook `messages`, `history`, `smb_app_state_sync`, `smb_message_echoes` e `account_update`.
+- Embedded Signup v4: a versão vem da configuração do Facebook Login for Business (criar uma nova, tipo Embedded Signup, com o produto WhatsApp) e o novo ID vai em `WA_EMBEDDED_CONFIG_ID`.
+- Teste: `tests/flows/wa-coexistence.test.mjs`.
+
 Configuração no app da Meta (uma vez): produto WhatsApp + Facebook Login for Business; em Login for Business → Configurações, criar uma configuração do tipo "Cadastro incorporado do WhatsApp" com as permissões `whatsapp_business_management` e `whatsapp_business_messaging` (e `business_management`); o ID dela vai no segredo `WA_EMBEDDED_CONFIG_ID`. O domínio do painel precisa estar em "Domínios permitidos para o SDK JavaScript". Para clientes fora do Business Manager da IDX, o app precisa de acesso avançado a essas permissões (análise da Meta / Tech Provider).
 
 
