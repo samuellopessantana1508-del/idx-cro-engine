@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { isBotClick, isCountableClick } from "../_shared/click-quality.ts";
 
 const supa = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -116,36 +117,6 @@ function clientIp(req: Request): string | null {
     ?? null;
 }
 
-function isMetaPreviewIp(ip: string | null): boolean {
-  const value = String(ip ?? "").trim();
-  return [
-    "31.13.",
-    "66.220.",
-    "69.63.",
-    "69.171.",
-    "74.119.76.",
-    "103.4.96.",
-    "129.134.",
-    "157.240.",
-    "173.252.",
-    "179.60.",
-    "185.60.216.",
-    "204.15.20.",
-  ].some((prefix) => value.startsWith(prefix));
-}
-
-function isPreviewCrawler(userAgent: string | null, ip: string | null): boolean {
-  const value = String(userAgent ?? "").toLowerCase();
-  const hasPreviewUserAgent = [
-    "facebookexternalhit",
-    "facebot",
-    "meta-externalagent",
-    "meta-externalfetcher",
-  ].some((agent) => value.includes(agent));
-
-  return hasPreviewUserAgent || isMetaPreviewIp(ip);
-}
-
 async function logInvalidLink(req: Request, code: string | null | undefined, reason: string): Promise<void> {
   try {
     await supa.from("invalid_link_events").insert({
@@ -252,6 +223,20 @@ async function sendLeadForSession(session: Record<string, any>): Promise<void> {
   }
 }
 
+async function isRepeatedClick(session: Record<string, any>): Promise<boolean> {
+  if (!session.fbclid) return false;
+  const { count } = await supa
+    .from("tracking_sessions")
+    .select("id", { count: "exact", head: true })
+    .eq("tenant_id", session.tenant_id)
+    .eq("smart_link_id", session.smart_link_id)
+    .eq("fbclid", session.fbclid)
+    .neq("id", session.id)
+    .not("whatsapp_opened_at", "is", null)
+    .lt("whatsapp_opened_at", session.whatsapp_opened_at);
+  return (count ?? 0) > 0;
+}
+
 // POST/GET /go/confirm?ref=xxxx-xxxx
 // Fired by the redirect page only when the browser actually left to WhatsApp.
 async function handleConfirm(req: Request, url: URL): Promise<Response> {
@@ -296,7 +281,11 @@ async function handleConfirm(req: Request, url: URL): Promise<Response> {
       })());
     }
     // Lead so vai para o Meta quando a entrada no WhatsApp e confirmada.
-    runBackground(sendLeadForSession(session));
+    // A mesma pessoa reabrindo o mesmo clique (mesmo fbclid) conta uma vez só.
+    runBackground((async () => {
+      if (await isRepeatedClick(session)) return;
+      await sendLeadForSession(session);
+    })());
   }
 
   return new Response(null, {
@@ -417,8 +406,18 @@ Deno.serve(async (req: Request) => {
   const whatsapp = cleanDigits(tenant.whatsapp_number);
   const targetUrl = `https://wa.me/${whatsapp}?text=${encodeURIComponent(message)}`;
 
-  // Meta preview crawlers never become sessions nor leads.
-  if (isPreviewCrawler(ua, ip)) {
+  // Robôs (inclusive a revisão de anúncios da Meta) e acessos que não vieram do
+  // anúncio não viram sessão, negociação nem Lead: só seguem para o destino.
+  if (
+    isBotClick(ua, ip) ||
+    !isCountableClick({
+      ua,
+      ip,
+      requestUrl: url.toString(),
+      linkSource: link.default_utm_source,
+      linkMedium: link.default_utm_medium,
+    })
+  ) {
     return Response.redirect(targetUrl, 302);
   }
 

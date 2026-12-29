@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import { isBotClick, isCountableClick } from "../supabase/functions/_shared/click-quality.ts";
+const base = "http://x.supabase.co/go/abc";
+const paid = { linkSource: "meta", linkMedium: "paid" };
+const chrome = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/159.0.0.0 Mobile Safari/537.36";
+const ig = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_2_1 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Instagram 410.0 Safari/604.1";
+assert.equal(isBotClick("Mozilla/5.0 (compatible; meta-externalads/1.1)", "1.1.1.1"), true);
+assert.equal(isBotClick(chrome, "57.141.18.45"), true);
+assert.equal(isBotClick(ig, "191.37.225.248"), false);
+assert.equal(isCountableClick({ ...paid, ua: ig, ip: "191.37.225.248", requestUrl: `${base}?ad_id=1` }), true);
+assert.equal(isCountableClick({ ...paid, ua: chrome, ip: "191.37.225.248", requestUrl: `${base}?ad_id=1` }), true);
+assert.equal(isCountableClick({ ...paid, ua: chrome, ip: "34.220.82.110", requestUrl: `${base}?fbclid=x` }), false);
+assert.equal(isCountableClick({ linkSource: "google", linkMedium: "cpc", ua: chrome, ip: "191.1.1.1", requestUrl: base }), true);
+assert.equal(isCountableClick({ linkSource: null, linkMedium: null, ua: chrome, ip: "191.1.1.1", requestUrl: base }), true);
+assert.equal(isCountableClick({ ...paid, ua: chrome, ip: "34.219.75.111", requestUrl: `${base}?utm_source=meta&utm_campaign=%255BLEAD%255D` }), false);
+assert.equal(isCountableClick({ ...paid, ua: ig, ip: "191.37.225.248", requestUrl: `${base}?utm_source=meta&utm_campaign=%5BLEAD%5D&ad_id=1` }), true);

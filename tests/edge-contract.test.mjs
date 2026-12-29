@@ -41,6 +41,7 @@ const migration9 = read("supabase/migrations/20260702125744_tenant_onboarding_co
 const migration10 = read("supabase/migrations/20260705010424_invalid_link_events.sql");
 const config = read("supabase/config.toml");
 const go = read("supabase/functions/go/index.ts");
+const clickQuality = read("supabase/functions/_shared/click-quality.ts");
 const convert = read("supabase/functions/convert/index.ts");
 const capi = read("supabase/functions/capi-health/index.ts");
 const tenantAdmin = read("supabase/functions/tenant-admin/index.ts");
@@ -109,11 +110,12 @@ assert.match(go, /invalidLinkResponse/);
 assert.match(go, /ALLOW_INVALID_LINK_FALLBACK/);
 assert.match(go, /logInvalidLink/);
 assert.match(go, /invalid_link_events/);
-assert.match(go, /isPreviewCrawler/);
-assert.match(go, /isMetaPreviewIp/);
-assert.match(go, /facebookexternalhit/);
-assert.match(go, /meta-externalfetcher/);
-assert.match(go, /173\.252\./);
+assert.match(go, /isBotClick/);
+assert.match(go, /isRepeatedClick/);
+assert.match(clickQuality, /facebookexternalhit/);
+assert.match(clickQuality, /meta-external/);
+assert.match(clickQuality, /173\.252\./);
+assert.match(clickQuality, /57\.141\./);
 assert.doesNotMatch(go, /go\.idx\.app/);
 
 assert.match(convert, /event_name: "Purchase"/);
